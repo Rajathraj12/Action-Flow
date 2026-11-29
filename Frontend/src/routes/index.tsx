@@ -420,7 +420,13 @@ function ChatApp() {
     });
 
     const handleMessageReceived = (newMsg: any) => {
-      if (newMsg.conversationId === activeId) {
+      if (!newMsg?.conversationId) return;
+      const isCurrentChat =
+        Boolean(activeId) &&
+        (String(newMsg.conversationId) === String(activeId) ||
+          String(newMsg.conversationId).toLowerCase() === String(activeId).toLowerCase());
+
+      if (isCurrentChat) {
         setMessages((prev) => {
           // 1. If message already exists by real server ID:
           const existingIdx = prev.findIndex((m) => m.id === newMsg.id);
@@ -430,6 +436,7 @@ function ChatApp() {
                 ? {
                     ...m,
                     ...newMsg,
+                    time: formatDisplayTime(newMsg.createdAt) || newMsg.time || m.time,
                     localKey: m.localKey || m.id,
                     aiTaskDetection: newMsg.aiTaskDetection || m.aiTaskDetection,
                   }
@@ -502,21 +509,21 @@ function ChatApp() {
 
       // Update conversation preview and bump to top
       setConversations((prev) => {
-        const found = prev.find((c) => c.id === newMsg.conversationId);
+        const found = prev.find((c) => String(c.id) === String(newMsg.conversationId));
         if (!found) {
           loadConversations();
           return prev;
         }
 
-        const isCurrentActive = newMsg.conversationId === activeId;
+        const isCurrentActive = String(newMsg.conversationId) === String(activeId);
         const updated = {
           ...found,
           lastMessageText: newMsg.text,
           lastMessageTime: newMsg.createdAt,
-          unread: isCurrentActive ? 0 : found.unread + 1,
+          unread: isCurrentActive ? 0 : (found.unread || 0) + 1,
         };
 
-        return [updated, ...prev.filter((c) => c.id !== newMsg.conversationId)];
+        return [updated, ...prev.filter((c) => String(c.id) !== String(newMsg.conversationId))];
       });
 
       // Dispatch native OS notification for incoming messages from teammates
@@ -693,6 +700,7 @@ function ChatApp() {
     };
 
     socket.on("message:new", handleMessageReceived);
+    socket.on("message_received", handleMessageReceived);
     socket.on("message:ai_detected", handleAiDetected);
     socket.on("message:updated", (data: any) => {
       if (data?.id && data.aiTaskDetection) {
@@ -705,6 +713,7 @@ function ChatApp() {
     socket.on("conversation:read-updated", handleMessagesRead);
     socket.on("messages_delivered", handleMessagesDelivered);
     socket.on("conversation:updated", handleConversationUpdated);
+    socket.on("conversation_updated", handleConversationUpdated);
     socket.on("group:member_added", handleGroupMemberEvent);
     socket.on("group:member_removed", handleGroupMemberEvent);
     socket.on("presence:updated", (data: any) => handleUserStatusChanged({ userId: data.userId, online: data.online }));
@@ -712,6 +721,7 @@ function ChatApp() {
 
     return () => {
       socket.off("message:new", handleMessageReceived);
+      socket.off("message_received", handleMessageReceived);
       socket.off("message:ai_detected", handleAiDetected);
       socket.off("message:updated");
       socket.off("message_edited", handleMessageEdited);
@@ -720,6 +730,7 @@ function ChatApp() {
       socket.off("conversation:read-updated", handleMessagesRead);
       socket.off("messages_delivered", handleMessagesDelivered);
       socket.off("conversation:updated", handleConversationUpdated);
+      socket.off("conversation_updated", handleConversationUpdated);
       socket.off("group:member_added", handleGroupMemberEvent);
       socket.off("group:member_removed", handleGroupMemberEvent);
       socket.off("presence:updated");

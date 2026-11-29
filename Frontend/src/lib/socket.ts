@@ -3,8 +3,19 @@ import { getBackendUrl } from "./config";
 
 let socket: Socket | null = null;
 let currentToken: string | null = null;
+let activeConversationId: string | null = null;
+let activeWorkspaceId: string | null = null;
+const statusListeners = new Set<(status: SocketConnectionStatus) => void>();
 
 export type SocketConnectionStatus = "connected" | "connecting" | "disconnected" | "error";
+
+function notifyStatus(status: SocketConnectionStatus) {
+  for (const listener of statusListeners) {
+    try {
+      listener(status);
+    } catch {}
+  }
+}
 
 export function getSocket(): Socket | null {
   return socket;
@@ -14,7 +25,17 @@ export function initSocketClient(
   token: string,
   onStatusChange?: (status: SocketConnectionStatus) => void
 ): Socket {
-  if (socket && currentToken === token && socket.connected) {
+  if (onStatusChange) {
+    statusListeners.add(onStatusChange);
+  }
+
+  // Reuse existing socket for same token even while connecting or reconnecting
+  if (socket && currentToken === token) {
+    if (socket.connected) {
+      onStatusChange?.("connected");
+    } else {
+      onStatusChange?.("connecting");
+    }
     return socket;
   }
 
@@ -24,30 +45,42 @@ export function initSocketClient(
   }
 
   currentToken = token;
-  onStatusChange?.("connecting");
+  notifyStatus("connecting");
 
   socket = io(getBackendUrl(), {
     auth: { token },
     transports: ["websocket", "polling"],
     reconnection: true,
-    reconnectionAttempts: 15,
+    reconnectionAttempts: 30,
     reconnectionDelay: 1000,
+    reconnectionDelayMax: 5000,
     timeout: 10000,
   });
 
   socket.on("connect", () => {
     console.log("[Socket.IO Client] Connected to backend, socket ID:", socket?.id);
-    onStatusChange?.("connected");
+    notifyStatus("connected");
+
+    // Automatically re-join rooms on connect and reconnect
+    if (activeWorkspaceId && socket) {
+      socket.emit("workspace:join", { workspaceId: activeWorkspaceId });
+    }
+    if (activeConversationId && socket) {
+      socket.emit("conversation:join", {
+        conversationId: activeConversationId,
+        workspaceId: activeWorkspaceId || undefined,
+      });
+    }
   });
 
   socket.on("disconnect", (reason) => {
     console.log("[Socket.IO Client] Disconnected:", reason);
-    onStatusChange?.("disconnected");
+    notifyStatus("disconnected");
   });
 
   socket.on("connect_error", (error) => {
     console.warn("[Socket.IO Client] Connection error:", error.message);
-    onStatusChange?.("error");
+    notifyStatus("error");
   });
 
   return socket;
@@ -58,29 +91,43 @@ export function disconnectSocketClient(): void {
     socket.disconnect();
     socket = null;
     currentToken = null;
+    activeConversationId = null;
+    activeWorkspaceId = null;
+    statusListeners.clear();
   }
 }
 
 export function joinConversationRoom(conversationId: string, workspaceId?: string): void {
-  if (socket?.connected) {
+  activeConversationId = conversationId;
+  if (workspaceId) {
+    activeWorkspaceId = workspaceId;
+  }
+  if (socket) {
     socket.emit("conversation:join", { conversationId, workspaceId });
   }
 }
 
 export function leaveConversationRoom(conversationId: string): void {
-  if (socket?.connected) {
+  if (activeConversationId === conversationId) {
+    activeConversationId = null;
+  }
+  if (socket) {
     socket.emit("conversation:leave", { conversationId });
   }
 }
 
 export function joinWorkspaceRoom(workspaceId: string): void {
-  if (socket?.connected) {
+  activeWorkspaceId = workspaceId;
+  if (socket) {
     socket.emit("workspace:join", { workspaceId });
   }
 }
 
 export function leaveWorkspaceRoom(workspaceId: string): void {
-  if (socket?.connected) {
+  if (activeWorkspaceId === workspaceId) {
+    activeWorkspaceId = null;
+  }
+  if (socket) {
     socket.emit("workspace:leave", { workspaceId });
   }
 }

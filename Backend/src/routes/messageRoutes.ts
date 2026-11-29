@@ -171,21 +171,23 @@ router.post("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res:
     try {
       const io = getIO();
       if (io) {
-        io.to(`conversation:${conversationId}`).emit("message_received", formattedMessage);
-
-        if (recipientId) {
-          io.to(`user:${recipientId.toString()}`).emit("conversation_updated", {
-            conversationId,
-            lastMessageText: trimmedText,
-            lastMessageTime: savedMessage.createdAt,
-          });
-        }
-
-        io.to(`conversation:${conversationId}`).emit("conversation_updated", {
+        const updatePayload = {
           conversationId,
           lastMessageText: trimmedText,
           lastMessageTime: savedMessage.createdAt,
-        });
+        };
+
+        io.to(`conversation:${conversationId}`).emit("message:new", formattedMessage);
+        io.to(`conversation:${conversationId}`).emit("message_received", formattedMessage);
+        io.to(`conversation:${conversationId}`).emit("conversation:updated", updatePayload);
+        io.to(`conversation:${conversationId}`).emit("conversation_updated", updatePayload);
+
+        if (recipientId) {
+          io.to(`user:${recipientId.toString()}`).emit("message:new", formattedMessage);
+          io.to(`user:${recipientId.toString()}`).emit("message_received", formattedMessage);
+          io.to(`user:${recipientId.toString()}`).emit("conversation:updated", updatePayload);
+          io.to(`user:${recipientId.toString()}`).emit("conversation_updated", updatePayload);
+        }
       }
     } catch (socketError) {
       console.warn("[MessageRoutes] Socket emission skipped or failed:", socketError);

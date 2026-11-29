@@ -119,8 +119,23 @@ export function initSocket(server: HttpServer): SocketIOServer {
     }
     userSockets.get(userIdStr)!.add(socket.id);
 
-    // Join user's personal notification room
+    // Join user's personal notification room (by MongoDB _id and firebaseUid)
     socket.join(`user:${userIdStr}`);
+    if (user.firebaseUid) {
+      socket.join(`user:${user.firebaseUid}`);
+    }
+
+    // Auto-join all active workspaces for this user so they receive workspace-level events
+    WorkspaceMember.find({ userId: user._id, status: "ACTIVE" })
+      .select("workspaceId")
+      .then((memberships) => {
+        for (const m of memberships) {
+          if (m.workspaceId) {
+            socket.join(`workspace:${m.workspaceId.toString()}`);
+          }
+        }
+      })
+      .catch(() => {});
 
     // ==========================================
     // 1. Join Conversation Room
