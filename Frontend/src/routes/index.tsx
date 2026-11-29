@@ -147,7 +147,7 @@ function Ticks({ status }: { status?: "sent" | "delivered" | "read" }) {
   return <Check className="h-3.5 w-3.5 text-muted-foreground" title="Sent to server" />;
 }
 
-function formatDisplayTime(dateString?: string): string {
+export function formatDisplayTime(dateString?: string): string {
   if (!dateString) return "";
   try {
     const date = new Date(dateString);
@@ -460,7 +460,7 @@ function ChatApp() {
                       from: "me",
                       status: newMsg.status || "sent",
                       createdAt: newMsg.createdAt || m.createdAt,
-                      time: newMsg.time || m.time,
+                      time: formatDisplayTime(newMsg.createdAt) || newMsg.time || m.time,
                       aiTaskDetection: newMsg.aiTaskDetection || m.aiTaskDetection,
                       localKey: m.localKey || m.id,
                       sender: {
@@ -482,7 +482,7 @@ function ChatApp() {
               localKey: newMsg.id,
               from: isMe ? "me" : "them",
               text: newMsg.text,
-              time: newMsg.time,
+              time: formatDisplayTime(newMsg.createdAt) || newMsg.time,
               createdAt: newMsg.createdAt,
               status: newMsg.status,
               isEdited: newMsg.isEdited || false,
@@ -748,14 +748,18 @@ function ChatApp() {
 
     fetchPromise
       .then((res) => {
+        const localizedMessages = (res.messages || []).map((m) => ({
+          ...m,
+          time: formatDisplayTime(m.createdAt) || m.time,
+        }));
         setMessages((prev) => {
           // Retain any pending optimistic messages that haven't yet settled
           const pendingOptimistic = prev.filter(
             (m) =>
               (m.id.startsWith("temp-") || m.id.startsWith("client-")) &&
-              !res.messages.some((serverMsg) => serverMsg.text.trim() === m.text.trim())
+              !localizedMessages.some((serverMsg) => serverMsg.text.trim() === m.text.trim())
           );
-          return [...res.messages, ...pendingOptimistic];
+          return [...localizedMessages, ...pendingOptimistic];
         });
         setNetworkError(null);
         setConversations((prev) =>
@@ -948,13 +952,15 @@ function ChatApp() {
 
     // Normal message send with instant, smooth zero-flicker optimistic rendering
     const localKey = `client-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const now = new Date();
+    const timeStr = formatDisplayTime(now.toISOString());
     const optimisticMsg: BackendMessage = {
       id: localKey,
       localKey,
       from: "me",
       text,
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      createdAt: new Date().toISOString(),
+      time: timeStr,
+      createdAt: now.toISOString(),
       status: "sent",
       sender: {
         id: user?._id || "",
@@ -999,6 +1005,11 @@ function ChatApp() {
         res = await api.sendMessage(activeId, text);
       }
       const newMsg = res.message;
+      const localizedNewMsg = {
+        ...newMsg,
+        time: formatDisplayTime(newMsg.createdAt) || newMsg.time || timeStr,
+        from: "me" as const,
+      };
 
       setMessages((prev) => {
         // If message was already reconciled by incoming Socket.IO event:
@@ -1008,8 +1019,7 @@ function ChatApp() {
             idx === serverMatchIdx
               ? {
                   ...m,
-                  ...newMsg,
-                  from: "me",
+                  ...localizedNewMsg,
                   localKey: m.localKey || localKey,
                   sender: m.sender || newMsg.sender || {
                     id: user?._id || "me",
@@ -1028,8 +1038,7 @@ function ChatApp() {
             idx === optimisticIdx
               ? {
                   ...m,
-                  ...newMsg,
-                  from: "me",
+                  ...localizedNewMsg,
                   id: newMsg.id,
                   localKey,
                   sender: m.sender || newMsg.sender || {
@@ -1045,8 +1054,7 @@ function ChatApp() {
         return [
           ...prev,
           {
-            ...newMsg,
-            from: "me",
+            ...localizedNewMsg,
             localKey,
             sender: newMsg.sender || {
               id: user?._id || "me",
@@ -1938,7 +1946,7 @@ function ChatApp() {
                                 edited •
                               </span>
                             )}
-                            <span>{m.time}</span>
+                            <span>{formatDisplayTime(m.createdAt) || m.time}</span>
                             {isSender && (
                               <button
                                 type="button"

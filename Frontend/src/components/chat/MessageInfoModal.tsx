@@ -17,6 +17,17 @@ interface MessageInfoModalProps {
   cachedMessage?: BackendMessage | null;
 }
 
+function formatDisplayTime(dateString?: string | null): string {
+  if (!dateString) return "";
+  try {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return "";
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+
 function formatFullTime(dateString?: string | null): string {
   if (!dateString) return "—";
   try {
@@ -108,7 +119,11 @@ export function MessageInfoModal({
               )}
               <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-muted-foreground">
                 {isEdited && <span>edited •</span>}
-                <span>{cachedMessage?.time || (info?.sentAt ? formatFullTime(info.sentAt) : "")}</span>
+                <span>
+                  {(cachedMessage?.createdAt ? formatDisplayTime(cachedMessage.createdAt) : null) ||
+                    cachedMessage?.time ||
+                    (info?.sentAt ? formatDisplayTime(info.sentAt) : "")}
+                </span>
                 {displayStatus === "read" ? (
                   <CheckCheck className="h-3.5 w-3.5 text-primary" />
                 ) : displayStatus === "delivered" ? (
