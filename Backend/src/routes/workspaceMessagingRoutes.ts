@@ -1347,12 +1347,15 @@ router.get(
         }
       }
 
-      // Fetch messages in chronological order
+      // Fetch messages in chronological order (most recent up to limit)
       const messages = await Message.find(messageFilter)
-        .sort({ createdAt: 1 })
+        .sort({ createdAt: -1 })
         .limit(limit)
         .populate<{ sender: IUser }>("sender", "displayName initials email avatarUrl")
         .lean();
+
+      // Reverse to chronological order (oldest to newest within the retrieved slice)
+      messages.reverse();
 
       const formatted = messages.map((m) => {
         const isMe = m.sender._id.toString() === currentUserId.toString();
@@ -1463,6 +1466,11 @@ router.post(
           deliveredAt: payload.deliveredAt,
           readAt: payload.readAt,
           aiTaskDetection: payload.aiTaskDetection,
+          sender: {
+            id: currentUserId.toString(),
+            displayName: req.user!.displayName || "You",
+            initials: req.user!.initials || "U",
+          },
         },
       });
     } catch (error: any) {

@@ -341,15 +341,25 @@ function ChatApp() {
         convs = res.conversations;
       }
 
-      // Deduplicate direct conversations by otherUser ID to prevent duplicate contact cards
+      // Deduplicate direct conversations by otherUser ID to prevent duplicate contact cards,
+      // while guaranteeing the active or selected conversation is NEVER dropped.
+      const targetId = selectConvId || activeId;
       const seenDirectUserIds = new Set<string>();
       const dedupedConvs: BackendConversation[] = [];
-      for (const c of convs) {
+
+      // Prioritize the active/selected conversation first so it claims the unique user slot
+      const prioritizedConvs = [...convs].sort((a, b) => {
+        if (a.id === targetId) return -1;
+        if (b.id === targetId) return 1;
+        return 0;
+      });
+
+      for (const c of prioritizedConvs) {
         const isGroup = c.type === "GROUP" || c.name === "General Team" || c.name === "Engineering & Product";
         if (isGroup) {
           dedupedConvs.push(c);
         } else if (c.otherUser?.id) {
-          if (!seenDirectUserIds.has(c.otherUser.id)) {
+          if (!seenDirectUserIds.has(c.otherUser.id) || c.id === targetId) {
             seenDirectUserIds.add(c.otherUser.id);
             dedupedConvs.push(c);
           }
@@ -366,6 +376,9 @@ function ChatApp() {
           : null;
         if (selectConvId && dedupedConvs.some((c) => c.id === selectConvId)) {
           setActiveId(selectConvId);
+        } else if (activeId && dedupedConvs.some((c) => c.id === activeId)) {
+          // Keep current active conversation intact across conversation list refreshes
+          setActiveId(activeId);
         } else if (savedActiveId && dedupedConvs.some((c) => c.id === savedActiveId)) {
           setActiveId(savedActiveId);
         } else if (!activeId || !dedupedConvs.some((c) => c.id === activeId)) {
@@ -425,12 +438,16 @@ function ChatApp() {
           }
 
           // 2. If this is our own message that was added optimistically, reconcile in place
-          const isMe = newMsg.senderId === user?._id;
+          const isMe =
+            (user?._id && String(newMsg.senderId) === String(user._id)) ||
+            (user?.firebaseUid && String(newMsg.senderId) === String(user.firebaseUid)) ||
+            (user?._id && newMsg.sender?.id && String(newMsg.sender.id) === String(user._id)) ||
+            (user?.firebaseUid && newMsg.sender?.firebaseUid && String(newMsg.sender.firebaseUid) === String(user.firebaseUid));
           if (isMe) {
             const pendingOptimisticIndex = prev.findIndex(
               (m) =>
                 m.from === "me" &&
-                (m.id.startsWith("client-") || m.id.startsWith("temp-")) &&
+                (m.id.startsWith("client-") || m.id.startsWith("temp-") || m.id === newMsg.id || m.localKey === newMsg.id) &&
                 m.text.trim() === (newMsg.text || "").trim()
             );
 
@@ -440,15 +457,16 @@ function ChatApp() {
                   ? {
                       ...m,
                       id: newMsg.id,
+                      from: "me",
                       status: newMsg.status || "sent",
                       createdAt: newMsg.createdAt || m.createdAt,
                       time: newMsg.time || m.time,
                       aiTaskDetection: newMsg.aiTaskDetection || m.aiTaskDetection,
                       localKey: m.localKey || m.id,
                       sender: {
-                        id: newMsg.senderId || m.sender.id,
-                        displayName: newMsg.senderName || m.sender.displayName,
-                        initials: newMsg.senderInitials || m.sender.initials,
+                        id: newMsg.senderId || m.sender?.id || String(user?._id),
+                        displayName: newMsg.senderName || m.sender?.displayName || user?.displayName || "You",
+                        initials: newMsg.senderInitials || m.sender?.initials || user?.initials || "U",
                       },
                     }
                   : m
@@ -719,13 +737,6 @@ function ChatApp() {
   useEffect(() => {
     if (!activeId || !token) return;
 
-    // Guard: Only fetch messages if activeId is among current user's conversations
-    if (conversations.length > 0 && !conversations.some((c) => c.id === activeId)) {
-      setActiveId(null);
-      setMessages([]);
-      return;
-    }
-
     joinConversationRoom(activeId, activeWorkspace?.id);
     setLoadingMessages(true);
     setEditingMessage(null);
@@ -737,7 +748,15 @@ function ChatApp() {
 
     fetchPromise
       .then((res) => {
-        setMessages(res.messages);
+        setMessages((prev) => {
+          // Retain any pending optimistic messages that haven't yet settled
+          const pendingOptimistic = prev.filter(
+            (m) =>
+              (m.id.startsWith("temp-") || m.id.startsWith("client-")) &&
+              !res.messages.some((serverMsg) => serverMsg.text.trim() === m.text.trim())
+          );
+          return [...res.messages, ...pendingOptimistic];
+        });
         setNetworkError(null);
         setConversations((prev) =>
           prev.map((c) => (c.id === activeId ? { ...c, unread: 0 } : c))
@@ -987,7 +1006,17 @@ function ChatApp() {
         if (serverMatchIdx !== -1) {
           return prev.map((m, idx) =>
             idx === serverMatchIdx
-              ? { ...m, ...newMsg, localKey: m.localKey || localKey }
+              ? {
+                  ...m,
+                  ...newMsg,
+                  from: "me",
+                  localKey: m.localKey || localKey,
+                  sender: m.sender || newMsg.sender || {
+                    id: user?._id || "me",
+                    displayName: user?.displayName || "You",
+                    initials: user?.initials || "U",
+                  },
+                }
               : m
           );
         }
@@ -997,12 +1026,35 @@ function ChatApp() {
         if (optimisticIdx !== -1) {
           return prev.map((m, idx) =>
             idx === optimisticIdx
-              ? { ...m, ...newMsg, id: newMsg.id, localKey }
+              ? {
+                  ...m,
+                  ...newMsg,
+                  from: "me",
+                  id: newMsg.id,
+                  localKey,
+                  sender: m.sender || newMsg.sender || {
+                    id: user?._id || "me",
+                    displayName: user?.displayName || "You",
+                    initials: user?.initials || "U",
+                  },
+                }
               : m
           );
         }
 
-        return [...prev, { ...newMsg, localKey }];
+        return [
+          ...prev,
+          {
+            ...newMsg,
+            from: "me",
+            localKey,
+            sender: newMsg.sender || {
+              id: user?._id || "me",
+              displayName: user?.displayName || "You",
+              initials: user?.initials || "U",
+            },
+          },
+        ];
       });
     } catch (err: any) {
       console.error("[ChatApp] Failed to send message:", err);

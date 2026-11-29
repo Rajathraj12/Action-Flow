@@ -347,15 +347,17 @@ router.get("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res: 
       await membership.save();
     }
 
-    // Fetch messages in chronological order, omitting messages deleted by current user
+    // Fetch messages in chronological order (most recent up to limit, chronologically ordered)
     const messages = await Message.find({
       conversationId: id,
       deletedForUsers: { $ne: currentUserId },
     })
-      .sort({ createdAt: 1 })
+      .sort({ createdAt: -1 })
       .limit(limit)
       .populate<{ sender: IUser }>("sender", "displayName initials email")
       .lean();
+
+    messages.reverse();
 
     // Mark unread messages sent by the other party as "read"
     const now = new Date();

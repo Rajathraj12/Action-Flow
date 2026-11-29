@@ -194,6 +194,7 @@ router.post("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res:
     res.status(201).json({
       message: {
         id: savedMessage._id.toString(),
+        conversationId,
         from: "me",
         text: trimmedText,
         time: timeStr,
@@ -203,6 +204,11 @@ router.post("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res:
         isDeletedForEveryone: false,
         deliveredAt: savedMessage.deliveredAt,
         readAt: savedMessage.readAt,
+        sender: {
+          id: currentUserId?.toString(),
+          displayName: req.user?.displayName || "You",
+          initials: req.user?.initials || "U",
+        },
       },
     });
   } catch (error: any) {
