@@ -48,8 +48,12 @@ fun ActionFlowNavGraph(
 
     val workspaceState by workspaceViewModel.uiState.collectAsState()
     val authState by authViewModel.uiState.collectAsState()
+    val chatState by chatViewModel.uiState.collectAsState()
+    val taskState by taskViewModel.uiState.collectAsState()
     val activeWsId = workspaceState.activeWorkspace?.effectiveId ?: ""
     val activeWsName = workspaceState.activeWorkspace?.name?.ifEmpty { "Soul Business Solutions" } ?: "Soul Business Solutions"
+    val totalUnreadMessages = chatState.conversations.sumOf { it.unread.coerceAtLeast(0) }
+    val totalPendingTasks = taskState.tasks.count { !it.isDone }
 
     val isTopLevelRoute = currentRoute in listOf(
         Screen.ChatList.route,
@@ -83,8 +87,8 @@ fun ActionFlowNavGraph(
                             restoreState = true
                         }
                     },
-                    unreadChatCount = 3,
-                    pendingTaskCount = 2,
+                    unreadChatCount = totalUnreadMessages,
+                    pendingTaskCount = totalPendingTasks,
                 )
             }
         },

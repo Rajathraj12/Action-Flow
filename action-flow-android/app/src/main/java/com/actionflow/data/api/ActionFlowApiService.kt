@@ -66,6 +66,33 @@ data class EditMessageRequest(val text: String)
 data class DeleteMessageRequest(val deleteType: String = "everyone")
 
 @Serializable
+data class DetectTaskRequest(
+    val workspaceId: String,
+    val conversationId: String,
+    val messageId: String
+)
+
+@Serializable
+data class DetectTaskResponse(
+    val isTaskCandidate: Boolean = false,
+    val category: String = "not_task",
+    val confidence: Double? = null,
+    val tasks: List<AiExtractedTask> = emptyList(),
+    val aiTaskDetection: AiTaskDetection? = null,
+    val error: String? = null
+) {
+    fun toAiTaskDetection(): AiTaskDetection {
+        if (aiTaskDetection != null) return aiTaskDetection
+        return AiTaskDetection(
+            isTaskCandidate = isTaskCandidate || tasks.isNotEmpty(),
+            category = category,
+            confidence = confidence,
+            tasks = tasks
+        )
+    }
+}
+
+@Serializable
 data class CreateTaskRequest(
     val title: String,
     val description: String = "",
@@ -172,6 +199,10 @@ interface ActionFlowApiService {
         @Path("msgId") msgId: String,
         @Body body: DeleteMessageRequest
     ): SimpleSuccessResponse
+
+    // AI Task Detection
+    @POST("api/ai/detect-task")
+    suspend fun detectTask(@Body body: DetectTaskRequest): DetectTaskResponse
 
     // Tasks
     @GET("api/workspaces/{id}/tasks")

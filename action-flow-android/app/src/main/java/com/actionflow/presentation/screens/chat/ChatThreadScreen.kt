@@ -2,6 +2,7 @@ package com.actionflow.presentation.screens.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,21 +24,30 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,19 +55,30 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.actionflow.data.models.Message
+import com.actionflow.data.models.formatIsoTime
 import com.actionflow.presentation.components.ActionFlowAvatar
 import com.actionflow.presentation.components.DynamicIslandTaskCapsule
 import com.actionflow.presentation.components.MessageBubble
 import com.actionflow.presentation.components.MessageInputBar
+import com.actionflow.presentation.components.PriorityBadge
 import com.actionflow.presentation.components.QuickEmojiReactionRow
 import com.actionflow.presentation.viewmodels.ChatViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,9 +93,15 @@ fun ChatThreadScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val conv = uiState.activeConversation
+    val clipboardManager = LocalClipboardManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     var draftText by remember { mutableStateOf("") }
+    var editingMessage by remember { mutableStateOf<Message?>(null) }
     var selectedMessageForOptions by remember { mutableStateOf<Message?>(null) }
+    var messageForInfo by remember { mutableStateOf<Message?>(null) }
+    var messageForDelete by remember { mutableStateOf<Message?>(null) }
     var showEmojiQuickRow by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -100,6 +128,7 @@ fun ChatThreadScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -177,12 +206,73 @@ fun ChatThreadScreen(
                     )
                 }
 
+                // Active Edit Mode Banner
+                editingMessage?.let { editing ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Editing",
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Editing message",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = editing.effectiveText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    editingMessage = null
+                                    draftText = ""
+                                },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cancel editing",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 MessageInputBar(
                     text = draftText,
                     onTextChange = { draftText = it },
                     onSend = {
-                        viewModel.sendMessage(draftText)
-                        draftText = ""
+                        val trimmed = draftText.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val currentEdit = editingMessage
+                            if (currentEdit != null) {
+                                viewModel.editMessage(currentEdit.effectiveId, trimmed)
+                                editingMessage = null
+                            } else {
+                                viewModel.sendMessage(trimmed)
+                            }
+                            draftText = ""
+                        }
                     },
                     onEmojiToggle = { showEmojiQuickRow = !showEmojiQuickRow },
                     onAttach = {},
@@ -239,63 +329,368 @@ fun ChatThreadScreen(
         }
     }
 
-    // Long-press Context Modal Sheet
+    // Long-press Message Context Menu (Matching Web UI Options)
     selectedMessageForOptions?.let { msg ->
-        ModalBottomSheet(
-            onDismissRequest = { selectedMessageForOptions = null },
-            containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(
-                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
-                        )
-                    ),
+        val isDeleted = msg.isDeletedForEveryone || msg.isDeleted
+        Dialog(onDismissRequest = { selectedMessageForOptions = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp,
+                modifier = Modifier.fillMaxWidth(0.88f),
             ) {
-                Text(
-                    text = "Message Options",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Convert to Task
-                ListItem(
-                    headlineContent = { Text("Create Task from Message", fontWeight = FontWeight.SemiBold) },
-                    leadingContent = { Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                    modifier = Modifier.clickable {
-                        selectedMessageForOptions = null
-                        onConvertTaskClick(msg)
-                    },
-                )
-
-                // Edit (if mine)
-                if (msg.from == "me") {
-                    ListItem(
-                        headlineContent = { Text("Edit Message") },
-                        leadingContent = { Icon(Icons.Default.Edit, contentDescription = null) },
-                        modifier = Modifier.clickable {
+                Column(modifier = Modifier.padding(vertical = 10.dp)) {
+                    // 1. Message info
+                    MessageContextMenuItem(
+                        icon = Icons.Outlined.Info,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        label = "Message info",
+                        onClick = {
                             selectedMessageForOptions = null
-                            draftText = msg.effectiveText
+                            messageForInfo = msg
+                        },
+                    )
+
+                    if (!isDeleted) {
+                        // 2. AI Detect Task
+                        MessageContextMenuItem(
+                            icon = Icons.Default.AutoAwesome,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            label = "AI Detect Task",
+                            labelColor = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                            onClick = {
+                                selectedMessageForOptions = null
+                                val wsId = workspaceId ?: conv?.workspaceId ?: ""
+                                if (wsId.isNotEmpty()) {
+                                    viewModel.detectTaskFromMessage(wsId, conversationId, msg)
+                                } else {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Workspace not loaded yet")
+                                    }
+                                }
+                            },
+                        )
+
+                        // 3. Create Task from Message
+                        MessageContextMenuItem(
+                            icon = Icons.Outlined.CheckBox,
+                            iconTint = Color(0xFF10B981),
+                            label = "Create Task from Message",
+                            onClick = {
+                                selectedMessageForOptions = null
+                                onConvertTaskClick(msg)
+                            },
+                        )
+
+                        // 4. Edit (only for sender's own messages)
+                        if (msg.from == "me") {
+                            MessageContextMenuItem(
+                                icon = Icons.Outlined.Edit,
+                                iconTint = Color(0xFFF59E0B),
+                                label = "Edit",
+                                onClick = {
+                                    selectedMessageForOptions = null
+                                    editingMessage = msg
+                                    draftText = msg.effectiveText
+                                },
+                            )
+                        }
+
+                        // 5. Copy
+                        MessageContextMenuItem(
+                            icon = Icons.Outlined.ContentCopy,
+                            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            label = "Copy",
+                            onClick = {
+                                selectedMessageForOptions = null
+                                clipboardManager.setText(AnnotatedString(msg.effectiveText))
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Message copied")
+                                }
+                            },
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+
+                    // 6. Delete message
+                    MessageContextMenuItem(
+                        icon = Icons.Outlined.Delete,
+                        iconTint = MaterialTheme.colorScheme.error,
+                        label = "Delete message",
+                        labelColor = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                        onClick = {
+                            selectedMessageForOptions = null
+                            messageForDelete = msg
                         },
                     )
                 }
-
-                // Delete
-                ListItem(
-                    headlineContent = { Text("Delete Message", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable {
-                        viewModel.deleteMessage(msg.effectiveId, forEveryone = true)
-                        selectedMessageForOptions = null
-                    },
-                )
             }
         }
+    }
+
+    // Message Info Dialog
+    messageForInfo?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { messageForInfo = null },
+            title = {
+                Text(
+                    text = "Message info",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = msg.effectiveText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(10.dp),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    InfoRow("Sender", if (msg.from == "me") "You" else (msg.sender?.displayName?.ifBlank { "Member" } ?: "Member"))
+                    InfoRow("Date", msg.effectiveDateHeader.ifBlank { "Today" })
+                    InfoRow("Sent at", msg.effectiveTime)
+                    InfoRow("Status", msg.status.replaceFirstChar { it.uppercase() })
+                    if (!msg.deliveredAt.isNullOrBlank()) {
+                        InfoRow("Delivered", formatIsoTime(msg.deliveredAt))
+                    }
+                    if (!msg.readAt.isNullOrBlank()) {
+                        InfoRow("Read", formatIsoTime(msg.readAt))
+                    }
+                    if (msg.isEdited) {
+                        InfoRow("Edited", msg.editedAt?.let { formatIsoTime(it) } ?: "Yes")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { messageForInfo = null }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
+    // AI Detect Task Dialog
+    if (uiState.isDetectingTask || uiState.aiDetectionResult != null || uiState.aiDetectionError != null) {
+        val targetMsg = uiState.aiDetectionMessage
+        AlertDialog(
+            onDismissRequest = { viewModel.clearAiDetection() },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            title = {
+                Text(
+                    text = "AI Task Detection",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                when {
+                    uiState.isDetectingTask -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            Text("Analyzing message with ActionFlow AI...")
+                        }
+                    }
+                    uiState.aiDetectionError != null -> {
+                        Text(
+                            text = uiState.aiDetectionError ?: "Detection failed",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    uiState.aiDetectionResult != null -> {
+                        val detection = uiState.aiDetectionResult!!
+                        if (detection.isTaskCandidate && detection.tasks.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "Detected ${detection.tasks.size} actionable task(s):",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                detection.tasks.forEach { extracted ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = extracted.title.ifBlank { targetMsg?.effectiveText ?: "" },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                PriorityBadge(priority = extracted.priority ?: "MEDIUM")
+                                                if (!extracted.assigneeName.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "Assignee: ${extracted.assigneeName}",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                            if (!extracted.deadlineText.isNullOrBlank()) {
+                                                Text(
+                                                    text = "Deadline: ${extracted.deadlineText}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "No actionable task was detected in this message. You can still create one manually.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!uiState.isDetectingTask && targetMsg != null) {
+                    val detectedTitle = uiState.aiDetectionResult?.tasks?.firstOrNull()?.title
+                    Button(
+                        onClick = {
+                            val msgToCreate = if (!detectedTitle.isNullOrBlank()) {
+                                targetMsg.copy(text = detectedTitle)
+                            } else targetMsg
+                            viewModel.clearAiDetection()
+                            onConvertTaskClick(msgToCreate)
+                        },
+                    ) {
+                        Text(
+                            if (uiState.aiDetectionResult?.isTaskCandidate == true) "Create Task"
+                            else "Create Manually"
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.clearAiDetection() }) {
+                    Text("Close")
+                }
+            },
+        )
+    }
+
+    // Delete Confirmation Dialog
+    messageForDelete?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { messageForDelete = null },
+            title = { Text("Delete message?", fontWeight = FontWeight.Bold) },
+            text = { Text("Choose how you want to delete this message.") },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    if (msg.from == "me" && !msg.isDeletedForEveryone) {
+                        TextButton(
+                            onClick = {
+                                viewModel.deleteMessage(msg.effectiveId, forEveryone = true)
+                                messageForDelete = null
+                            },
+                        ) {
+                            Text("Delete for everyone", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteMessage(msg.effectiveId, forEveryone = false)
+                            messageForDelete = null
+                        },
+                    ) {
+                        Text("Delete for me", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { messageForDelete = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MessageContextMenuItem(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    labelColor: Color = MaterialTheme.colorScheme.onSurface,
+    fontWeight: FontWeight = FontWeight.Medium,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = iconTint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = fontWeight,
+            color = labelColor,
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

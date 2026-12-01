@@ -5,11 +5,13 @@ import com.actionflow.data.api.ActionFlowApiService
 import com.actionflow.data.api.CreateDirectConvRequest
 import com.actionflow.data.api.CreateGroupConvRequest
 import com.actionflow.data.api.DeleteMessageRequest
+import com.actionflow.data.api.DetectTaskRequest
 import com.actionflow.data.api.EditMessageRequest
 import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.api.SendMessageRequest
 import com.actionflow.data.api.SocketManager
 import com.actionflow.data.local.LocalCacheStore
+import com.actionflow.data.models.AiTaskDetection
 import com.actionflow.data.models.Conversation
 import com.actionflow.data.models.Message
 import com.actionflow.data.models.MessageSender
@@ -237,7 +239,7 @@ class ChatRepository(
                                 lastMessageText = text,
                                 lastMessageTime = createdAt,
                                 lastMessageAt = createdAt,
-                                unread = if (activeConversationId == convId) 0 else conv.unread + 1
+                                unread = if (activeConversationId == convId || isMine) 0 else conv.unread + 1
                             )
                         } else conv
                     }
@@ -303,6 +305,13 @@ class ChatRepository(
         if (conversationId != null) {
             // Immediately display cached messages (Level 1 RAM or Level 2 SQLite) in 0ms
             _messages.value = getCachedMessages(conversationId)
+            // Immediately clear unread count for the opened conversation
+            val clearedConvs = _conversations.value.map { conv ->
+                if (conv.effectiveId == conversationId && conv.unread > 0) conv.copy(unread = 0) else conv
+            }
+            if (clearedConvs != _conversations.value) {
+                cacheConversations(lastWorkspaceId, clearedConvs)
+            }
             socketManager.joinConversation(conversationId, workspaceId)
             socketManager.markConversationRead(conversationId, workspaceId)
         }
@@ -487,19 +496,43 @@ class ChatRepository(
 
     suspend fun editMessage(conversationId: String, messageId: String, newText: String): Result<Message> = runCatching {
         val res = apiService.editMessage(conversationId, messageId, EditMessageRequest(text = newText))
-        _messages.value = _messages.value.map { if (it.effectiveId == messageId) res.message else it }
+        val updated = (messagesCache[conversationId] ?: _messages.value).map {
+            if (it.effectiveId == messageId) res.message.copy(from = it.from, isEdited = true) else it
+        }
+        cacheMessages(conversationId, updated)
         res.message
     }
 
     suspend fun deleteMessage(conversationId: String, messageId: String, forEveryone: Boolean): Result<Unit> = runCatching {
         val deleteType = if (forEveryone) "everyone" else "me"
         apiService.deleteMessage(conversationId, messageId, DeleteMessageRequest(deleteType = deleteType))
-        _messages.value = _messages.value.map {
+        val updated = (messagesCache[conversationId] ?: _messages.value).map {
             if (it.effectiveId == messageId) {
                 if (forEveryone) it.copy(isDeletedForEveryone = true, text = "🚫 This message was deleted")
                 else it
             } else it
         }.filterNot { it.effectiveId == messageId && !forEveryone }
+        cacheMessages(conversationId, updated)
+    }
+
+    suspend fun detectTaskFromMessage(
+        workspaceId: String,
+        conversationId: String,
+        messageId: String
+    ): Result<AiTaskDetection> = runCatching {
+        val res = apiService.detectTask(
+            DetectTaskRequest(
+                workspaceId = workspaceId,
+                conversationId = conversationId,
+                messageId = messageId
+            )
+        )
+        val detection = res.toAiTaskDetection()
+        val updated = (messagesCache[conversationId] ?: _messages.value).map { msg ->
+            if (msg.effectiveId == messageId) msg.copy(aiTaskDetection = detection) else msg
+        }
+        cacheMessages(conversationId, updated)
+        detection
     }
 
     suspend fun createDirectConversation(workspaceId: String, participantId: String): Result<Conversation> = runCatching {

@@ -3,6 +3,7 @@ package com.actionflow.presentation.viewmodels
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.actionflow.data.models.AiTaskDetection
 import com.actionflow.data.models.Conversation
 import com.actionflow.data.models.Message
 import com.actionflow.data.repository.ChatRepository
@@ -22,7 +23,11 @@ data class ChatUiState(
     val error: String? = null,
     val userEmail: String = "",
     val lastHttpStatus: String = "Not requested",
-    val socketStatus: String = "Disconnected"
+    val socketStatus: String = "Disconnected",
+    val isDetectingTask: Boolean = false,
+    val aiDetectionMessage: Message? = null,
+    val aiDetectionResult: AiTaskDetection? = null,
+    val aiDetectionError: String? = null
 )
 
 class ChatViewModel(
@@ -172,5 +177,41 @@ class ChatViewModel(
         viewModelScope.launch {
             repository.deleteMessage(convId, messageId, forEveryone)
         }
+    }
+
+    fun detectTaskFromMessage(workspaceId: String, conversationId: String, message: Message) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isDetectingTask = true,
+                aiDetectionMessage = message,
+                aiDetectionResult = null,
+                aiDetectionError = null
+            )
+            val result = repository.detectTaskFromMessage(
+                workspaceId = workspaceId,
+                conversationId = conversationId,
+                messageId = message.effectiveId
+            )
+            result.onSuccess { detection ->
+                _uiState.value = _uiState.value.copy(
+                    isDetectingTask = false,
+                    aiDetectionResult = detection
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isDetectingTask = false,
+                    aiDetectionError = err.message ?: "Failed to run AI task detection"
+                )
+            }
+        }
+    }
+
+    fun clearAiDetection() {
+        _uiState.value = _uiState.value.copy(
+            isDetectingTask = false,
+            aiDetectionMessage = null,
+            aiDetectionResult = null,
+            aiDetectionError = null
+        )
     }
 }
