@@ -17,8 +17,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
@@ -206,7 +207,12 @@ fun ChatThreadScreen(
                         )
                         .padding(vertical = 8.dp),
                 ) {
-                    items(uiState.messages, key = { it.effectiveId }) { msg ->
+                    itemsIndexed(uiState.messages, key = { _, msg -> msg.effectiveId }) { index, msg ->
+                        val dateLabel = msg.effectiveDateHeader
+                        val prevDateLabel = if (index > 0) uiState.messages[index - 1].effectiveDateHeader else ""
+                        if (dateLabel.isNotEmpty() && dateLabel != prevDateLabel) {
+                            ChatDateDivider(label = dateLabel)
+                        }
                         MessageBubble(
                             message = msg,
                             isMine = msg.from == "me",
@@ -275,6 +281,30 @@ fun ChatThreadScreen(
                     },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatDateDivider(label: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+            tonalElevation = 1.dp,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
     }
 }

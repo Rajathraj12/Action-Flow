@@ -3,6 +3,14 @@ package com.actionflow.data.models
 import com.actionflow.data.api.NetworkClient
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Serializable
 data class AuthUser(
@@ -143,30 +151,94 @@ data class Conversation(
         }
 
     val effectiveLastMessageTime: String
-        get() {
-            if (lastMessageTime.isNotEmpty()) return lastMessageTime
-            if (!lastMessageAt.isNullOrEmpty()) {
-                return formatIsoTime(lastMessageAt)
+        get() = formatConversationTime(lastMessageAt, lastMessageTime)
+}
+
+private val IST_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+private val TIME_12H_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH)
+private val DATE_SHORT_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
+private val DATE_FULL_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
+private val DATE_HEADER_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
+private val UTC_TIME_12H_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+
+private fun parseToIstZonedDateTime(raw: String?): ZonedDateTime? {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return null
+    return try {
+        Instant.parse(trimmed).atZone(IST_ZONE)
+    } catch (_: Exception) {
+        try {
+            OffsetDateTime.parse(trimmed).atZoneSameInstant(IST_ZONE)
+        } catch (_: Exception) {
+            try {
+                ZonedDateTime.parse(trimmed).withZoneSameInstant(IST_ZONE)
+            } catch (_: Exception) {
+                null
             }
-            return ""
         }
+    }
+}
+
+private fun convertUtcClockStringToIst(clockString: String): String? {
+    val trimmed = clockString.trim().uppercase(Locale.ENGLISH)
+    return try {
+        val utcTime = LocalTime.parse(trimmed, UTC_TIME_12H_FORMATTER)
+        val istTime = utcTime.plusHours(5).plusMinutes(30)
+        istTime.format(TIME_12H_FORMATTER)
+    } catch (_: Exception) {
+        null
+    }
 }
 
 fun formatIsoTime(isoString: String): String {
-    return try {
-        if (isoString.contains("T")) {
-            val timePart = isoString.substringAfter("T").substringBefore(".")
-            val parts = timePart.split(":")
-            if (parts.size >= 2) {
-                val hour = parts[0].toIntOrNull() ?: 0
-                val min = parts[1]
-                val ampm = if (hour >= 12) "PM" else "AM"
-                val h12 = if (hour % 12 == 0) 12 else hour % 12
-                String.format("%02d:%s %s", h12, min, ampm)
-            } else isoString
-        } else isoString
-    } catch (_: Exception) {
-        isoString
+    val istZdt = parseToIstZonedDateTime(isoString)
+    if (istZdt != null) {
+        return istZdt.format(TIME_12H_FORMATTER)
+    }
+    return convertUtcClockStringToIst(isoString) ?: isoString
+}
+
+fun formatConversationTime(lastMessageAt: String?, lastMessageTime: String): String {
+    val istZdt = parseToIstZonedDateTime(lastMessageAt)
+        ?: parseToIstZonedDateTime(lastMessageTime)
+
+    if (istZdt != null) {
+        val todayIst = LocalDate.now(IST_ZONE)
+        val msgDateIst = istZdt.toLocalDate()
+        return when {
+            msgDateIst == todayIst -> istZdt.format(TIME_12H_FORMATTER)
+            msgDateIst == todayIst.minusDays(1) -> "Yesterday"
+            msgDateIst.year == todayIst.year -> istZdt.format(DATE_SHORT_FORMATTER)
+            else -> istZdt.format(DATE_FULL_FORMATTER)
+        }
+    }
+
+    if (lastMessageTime.isNotBlank()) {
+        return convertUtcClockStringToIst(lastMessageTime) ?: lastMessageTime
+    }
+    return ""
+}
+
+fun formatMessageTime(createdAt: String, fallbackTime: String): String {
+    val istZdt = parseToIstZonedDateTime(createdAt)
+        ?: parseToIstZonedDateTime(fallbackTime)
+    if (istZdt != null) {
+        return istZdt.format(TIME_12H_FORMATTER)
+    }
+    if (fallbackTime.isNotBlank()) {
+        return convertUtcClockStringToIst(fallbackTime) ?: fallbackTime
+    }
+    return "Just now"
+}
+
+fun formatMessageDateHeader(createdAt: String): String {
+    val istZdt = parseToIstZonedDateTime(createdAt) ?: return ""
+    val todayIst = LocalDate.now(IST_ZONE)
+    val msgDateIst = istZdt.toLocalDate()
+    return when {
+        msgDateIst == todayIst -> "Today"
+        msgDateIst == todayIst.minusDays(1) -> "Yesterday"
+        else -> istZdt.format(DATE_HEADER_FORMATTER)
     }
 }
 
@@ -226,11 +298,10 @@ data class Message(
         }
 
     val effectiveTime: String
-        get() {
-            if (time.isNotEmpty()) return time
-            if (createdAt.isNotEmpty()) return formatIsoTime(createdAt)
-            return "Just now"
-        }
+        get() = formatMessageTime(createdAt, time)
+
+    val effectiveDateHeader: String
+        get() = formatMessageDateHeader(createdAt)
 }
 
 @Serializable

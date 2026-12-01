@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.time.Instant
 
 class ChatRepository(
     private val apiService: ActionFlowApiService = NetworkClient.apiService,
@@ -91,7 +92,10 @@ class ChatRepository(
                 .ifEmpty { data.optString("body") }
                 .ifEmpty { data.optString("message") }
 
-            val time = data.optString("time").ifEmpty { "Just now" }
+            val createdAt = data.optString("createdAt")
+                .ifEmpty { data.optString("timestamp") }
+                .ifEmpty { Instant.now().toString() }
+            val time = data.optString("time")
             val status = data.optString("status", "delivered")
 
             val senderObj = data.optJSONObject("sender")
@@ -130,6 +134,7 @@ class ChatRepository(
                 from = fromType,
                 text = text,
                 time = time,
+                createdAt = createdAt,
                 status = status,
                 sender = sender
             )
@@ -169,7 +174,8 @@ class ChatRepository(
                         if (conv.effectiveId == convId) {
                             conv.copy(
                                 lastMessageText = text,
-                                lastMessageTime = time,
+                                lastMessageTime = createdAt,
+                                lastMessageAt = createdAt,
                                 unread = if (activeConversationId == convId) 0 else conv.unread + 1
                             )
                         } else conv
@@ -201,6 +207,9 @@ class ChatRepository(
             .ifEmpty { json.optString("lastMessage") }
         val lastTime = json.optString("lastMessageTime")
             .ifEmpty { json.optString("updatedAt") }
+        val lastAt = json.optString("lastMessageAt")
+            .ifEmpty { json.optString("updatedAt") }
+            .ifEmpty { lastTime }
 
         Log.d(tag, "[Socket Event] Conversation update for convId=$convId, lastText=$lastText")
 
@@ -210,7 +219,8 @@ class ChatRepository(
                 if (conv.effectiveId == convId) {
                     conv.copy(
                         lastMessageText = if (lastText.isNotEmpty()) lastText else conv.lastMessageText,
-                        lastMessageTime = if (lastTime.isNotEmpty()) lastTime else conv.lastMessageTime
+                        lastMessageTime = if (lastTime.isNotEmpty()) lastTime else conv.lastMessageTime,
+                        lastMessageAt = if (lastAt.isNotEmpty()) lastAt else conv.lastMessageAt
                     )
                 } else conv
             }
@@ -284,11 +294,13 @@ class ChatRepository(
             _messages.value = currentList + sentMessage
         }
 
+        val sentTimestamp = sentMessage.createdAt.ifEmpty { Instant.now().toString() }
         _conversations.value = _conversations.value.map { conv ->
             if (conv.effectiveId == conversationId) {
                 conv.copy(
                     lastMessageText = sentMessage.effectiveText,
-                    lastMessageTime = if (sentMessage.effectiveTime.isNotEmpty()) sentMessage.effectiveTime else "Just now"
+                    lastMessageTime = sentTimestamp,
+                    lastMessageAt = sentTimestamp
                 )
             } else conv
         }
