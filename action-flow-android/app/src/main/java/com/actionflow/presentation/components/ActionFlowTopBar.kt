@@ -18,8 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,8 +41,8 @@ import com.actionflow.R
 fun ActionFlowTopBar(
     workspaceName: String,
     onWorkspaceClick: () -> Unit,
-    onSearchClick: () -> Unit,
-    onNotificationsClick: () -> Unit,
+    onNewChatClick: () -> Unit,
+    onNotificationsClick: () -> Unit = {},
     unreadNotificationCount: Int = 0,
     topExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -101,16 +100,17 @@ fun ActionFlowTopBar(
                 }
             }
 
-            // Actions: Global Search
+            // Actions: New Chat / New Group (+)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = onSearchClick) {
+                IconButton(onClick = onNewChatClick) {
                     Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Global Search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "New Chat or Group",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }

@@ -240,7 +240,7 @@ fun ChatListScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NewConversationBottomSheet(
+fun NewConversationBottomSheet(
     workspaceId: String,
     members: List<WorkspaceMember>,
     viewModel: ChatViewModel,

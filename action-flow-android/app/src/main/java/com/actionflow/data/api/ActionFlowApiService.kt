@@ -132,6 +132,35 @@ data class FcmTokenRequest(
 @Serializable
 data class SimpleSuccessResponse(val success: Boolean = true, val message: String? = null)
 
+@Serializable
+data class NotificationPreferencesDto(
+    val taskAssigned: Boolean = true,
+    val taskStatusChanged: Boolean = true,
+    val taskCompleted: Boolean = true,
+    val dueDateReminders: Boolean = true,
+    val directMessages: Boolean = true,
+    val groupMessages: Boolean = true,
+    val emailNotifications: Boolean = false,
+    val browserNotifications: Boolean = false
+)
+
+@Serializable
+data class NotificationPreferencesResponse(
+    val preferences: NotificationPreferencesDto = NotificationPreferencesDto(),
+    val message: String? = null
+)
+
+@Serializable
+data class InviteWorkspaceMemberRequest(
+    val email: String,
+    val role: String = "Member"
+)
+
+@Serializable
+data class UpdateMemberRoleRequest(
+    val role: String
+)
+
 interface ActionFlowApiService {
     // Auth
     @POST("api/auth/login")
@@ -284,4 +313,25 @@ interface ActionFlowApiService {
 
     @POST("api/notifications/mark-all-read")
     suspend fun markAllNotificationsRead(): SimpleSuccessResponse
+
+    @GET("api/notifications/preferences")
+    suspend fun getNotificationPreferences(): NotificationPreferencesResponse
+
+    @PATCH("api/notifications/preferences")
+    suspend fun updateNotificationPreferences(
+        @Body body: Map<String, Boolean>
+    ): NotificationPreferencesResponse
+
+    @POST("api/workspaces/{id}/invitations")
+    suspend fun inviteWorkspaceMember(
+        @Path("id") workspaceId: String,
+        @Body body: InviteWorkspaceMemberRequest
+    ): SimpleSuccessResponse
+
+    @PATCH("api/workspaces/{id}/members/{memberId}/role")
+    suspend fun updateWorkspaceMemberRole(
+        @Path("id") workspaceId: String,
+        @Path("memberId") memberId: String,
+        @Body body: UpdateMemberRoleRequest
+    ): SimpleSuccessResponse
 }

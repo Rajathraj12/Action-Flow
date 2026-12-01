@@ -12,6 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -27,6 +30,7 @@ import com.actionflow.presentation.components.DynamicIslandController
 import com.actionflow.presentation.components.DynamicIslandTaskCapsule
 import com.actionflow.presentation.screens.chat.ChatListScreen
 import com.actionflow.presentation.screens.chat.ChatThreadScreen
+import com.actionflow.presentation.screens.chat.NewConversationBottomSheet
 import com.actionflow.presentation.screens.dashboard.DashboardScreen
 import com.actionflow.presentation.screens.search.GlobalSearchScreen
 import com.actionflow.presentation.screens.settings.SettingsScreen
@@ -92,6 +96,8 @@ fun ActionFlowNavGraph(
         Screen.Settings.route,
     )
 
+    var showNewConversationSheet by remember { mutableStateOf(false) }
+
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -101,9 +107,12 @@ fun ActionFlowNavGraph(
                     ActionFlowTopBar(
                         workspaceName = activeWsName,
                         onWorkspaceClick = { workspaceViewModel.loadWorkspaces() },
-                        onSearchClick = { navController.navigate(Screen.GlobalSearch.route) },
-                        onNotificationsClick = { /* Opens Notification drawer */ },
-                        unreadNotificationCount = 3,
+                        onNewChatClick = {
+                            if (workspaceState.members.isEmpty() && activeWsId.isNotEmpty()) {
+                                workspaceViewModel.loadWorkspaces()
+                            }
+                            showNewConversationSheet = true
+                        },
                     )
                 }
             },
@@ -167,6 +176,7 @@ fun ActionFlowNavGraph(
                 ChatThreadScreen(
                     conversationId = conversationId,
                     workspaceId = activeWsId,
+                    workspaceMembers = workspaceState.members,
                     viewModel = chatViewModel,
                     ongoingTasks = ongoingTasksForChat,
                     topExtraPadding = groupChatIslandClearance,
@@ -207,6 +217,8 @@ fun ActionFlowNavGraph(
                 DashboardScreen(
                     viewModel = dashboardViewModel,
                     workspaceId = activeWsId,
+                    workspaceName = activeWsName,
+                    workspaceMembers = workspaceState.members,
                     tasks = taskState.tasks,
                     onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
                     onNavigateToTasksTab = { tab ->
@@ -227,6 +239,12 @@ fun ActionFlowNavGraph(
                     isDarkTheme = isDarkTheme,
                     onToggleTheme = onToggleTheme,
                     onLogout = { authViewModel.logout() },
+                    workspaces = workspaceState.workspaces,
+                    activeWorkspace = workspaceState.activeWorkspace,
+                    workspaceMembers = workspaceState.members,
+                    onSelectWorkspace = { ws -> workspaceViewModel.selectWorkspace(ws) },
+                    onCreateWorkspace = { name -> workspaceViewModel.createWorkspace(name) },
+                    onRefreshWorkspaces = { workspaceViewModel.loadWorkspaces() },
                 )
             }
 
@@ -255,6 +273,19 @@ fun ActionFlowNavGraph(
                     }
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+
+        if (showNewConversationSheet) {
+            NewConversationBottomSheet(
+                workspaceId = activeWsId,
+                members = workspaceState.members.filter { it.effectiveUserId != authState.user?.uid },
+                viewModel = chatViewModel,
+                onDismiss = { showNewConversationSheet = false },
+                onConversationCreated = { convId ->
+                    showNewConversationSheet = false
+                    navController.navigate(Screen.ChatThread.createRoute(convId))
+                },
             )
         }
     }

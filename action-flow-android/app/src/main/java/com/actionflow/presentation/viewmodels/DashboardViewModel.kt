@@ -120,7 +120,13 @@ class DashboardViewModel(
         }
     }
 
-    fun approveSuggestion(suggestion: AiSuggestion, workspaceId: String) {
+    fun approveSuggestion(
+        suggestion: AiSuggestion,
+        workspaceId: String,
+        overrideTitle: String? = null,
+        overridePriority: String? = null,
+        overrideAssigneeId: String? = null,
+    ) {
         viewModelScope.launch {
             dismissedIds.add(suggestion.id)
             _uiState.value = _uiState.value.copy(
@@ -128,11 +134,11 @@ class DashboardViewModel(
             )
             repository.createTask(
                 workspaceId = workspaceId,
-                title = suggestion.title,
+                title = overrideTitle?.takeIf { it.isNotBlank() } ?: suggestion.title,
                 description = "Extracted from: ${suggestion.source}\nContext: ${suggestion.context}",
-                priority = suggestion.priority,
+                priority = overridePriority?.takeIf { it.isNotBlank() } ?: suggestion.priority,
                 dueDate = suggestion.deadlineDate,
-                assigneeId = suggestion.assigneeId,
+                assigneeId = overrideAssigneeId ?: suggestion.assigneeId,
                 sourceMessageId = suggestion.messageId,
                 sourceConversationId = suggestion.conversationId
             )

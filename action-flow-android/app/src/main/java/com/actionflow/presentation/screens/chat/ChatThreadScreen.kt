@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -22,12 +23,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.CheckBox
@@ -72,8 +76,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.models.Message
 import com.actionflow.data.models.Task
+import com.actionflow.data.models.WorkspaceMember
 import com.actionflow.data.models.formatIsoTime
 import com.actionflow.presentation.components.ActionFlowAvatar
 import com.actionflow.presentation.components.DynamicIslandTaskCapsule
@@ -85,6 +91,16 @@ import com.actionflow.presentation.components.TaskCard
 import com.actionflow.presentation.viewmodels.ChatViewModel
 import kotlinx.coroutines.launch
 
+private data class MentionCandidate(
+    val id: String,
+    val handle: String,
+    val displayName: String,
+    val subtitle: String,
+    val initials: String,
+    val online: Boolean,
+    val isAll: Boolean = false,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatThreadScreen(
@@ -95,6 +111,7 @@ fun ChatThreadScreen(
     onConvertTaskClick: (Message) -> Unit,
     modifier: Modifier = Modifier,
     workspaceId: String? = null,
+    workspaceMembers: List<WorkspaceMember> = emptyList(),
     ongoingTasks: List<Task> = emptyList(),
     topExtraPadding: Dp = 0.dp,
     onToggleTaskStatus: (Task) -> Unit = {},
@@ -116,6 +133,118 @@ fun ChatThreadScreen(
 
     val listState = rememberLazyListState()
     var hasScrolledInitially by remember(conversationId) { mutableStateOf(false) }
+
+    val isGroupConversation = conv?.type.equals("GROUP", ignoreCase = true)
+    val myUserId = NetworkClient.currentUserId
+
+    // Build @mention suggestions (includes @all for Group Chats + member handles/IDs)
+    val allMentionCandidates = remember(conv, workspaceMembers, myUserId) {
+        val list = mutableListOf<MentionCandidate>()
+        if (isGroupConversation) {
+            list.add(
+                MentionCandidate(
+                    id = "all",
+                    handle = "all",
+                    displayName = "all",
+                    subtitle = "Notify everyone in this group",
+                    initials = "@",
+                    online = true,
+                    isAll = true,
+                )
+            )
+        }
+        val seenIds = mutableSetOf<String>()
+        val rawParticipants = conv?.participants.orEmpty()
+        rawParticipants.forEach { p ->
+            val uid = p.effectiveId
+            if (uid.isNotBlank() && uid != myUserId && seenIds.add(uid)) {
+                val baseName = p.displayName.ifBlank { p.email.substringBefore("@").ifBlank { uid } }
+                val handle = baseName.trim().replace(Regex("\\s+"), "")
+                val emailHandle = p.email.substringBefore("@").takeIf { it.isNotBlank() }
+                val sub = buildString {
+                    append("@$handle")
+                    if (!emailHandle.isNullOrBlank() && !emailHandle.equals(handle, ignoreCase = true)) {
+                        append(" • $emailHandle")
+                    }
+                }
+                list.add(
+                    MentionCandidate(
+                        id = uid,
+                        handle = handle,
+                        displayName = baseName,
+                        subtitle = sub,
+                        initials = p.initials.ifBlank { baseName.take(2).uppercase() },
+                        online = p.online,
+                    )
+                )
+            }
+        }
+        if (!isGroupConversation && conv?.otherUser != null) {
+            val other = conv.otherUser
+            val uid = other.effectiveId
+            if (uid.isNotBlank() && uid != myUserId && seenIds.add(uid)) {
+                val baseName = other.displayName.ifBlank { other.email.substringBefore("@").ifBlank { uid } }
+                val handle = baseName.trim().replace(Regex("\\s+"), "")
+                list.add(
+                    MentionCandidate(
+                        id = uid,
+                        handle = handle,
+                        displayName = baseName,
+                        subtitle = "@$handle",
+                        initials = other.initials.ifBlank { baseName.take(2).uppercase() },
+                        online = other.online,
+                    )
+                )
+            }
+        }
+        // Fallback / supplement with workspace members in Group Chats (or if participant list was omitted)
+        if (isGroupConversation || seenIds.isEmpty()) {
+            workspaceMembers.forEach { m ->
+                val uid = m.effectiveUserId
+                if (uid.isNotBlank() && uid != myUserId && seenIds.add(uid)) {
+                    val baseName = m.displayName.ifBlank { m.email.substringBefore("@").ifBlank { uid } }
+                    val handle = baseName.trim().replace(Regex("\\s+"), "")
+                    val emailHandle = m.email.substringBefore("@").takeIf { it.isNotBlank() }
+                    val sub = buildString {
+                        append("@$handle")
+                        if (!emailHandle.isNullOrBlank() && !emailHandle.equals(handle, ignoreCase = true)) {
+                            append(" • $emailHandle")
+                        }
+                    }
+                    list.add(
+                        MentionCandidate(
+                            id = uid,
+                            handle = handle,
+                            displayName = baseName,
+                            subtitle = sub,
+                            initials = m.initials.ifBlank { baseName.take(2).uppercase() },
+                            online = m.online,
+                        )
+                    )
+                }
+            }
+        }
+        list
+    }
+
+    val activeMentionMatch = remember(draftText) {
+        Regex("(?:^|\\s)@([A-Za-z0-9._-]*)$").find(draftText)
+    }
+    val activeMentionQuery = activeMentionMatch?.groupValues?.getOrNull(1)
+    val filteredMentionCandidates = remember(activeMentionQuery, allMentionCandidates) {
+        if (activeMentionQuery == null) {
+            emptyList()
+        } else if (activeMentionQuery.isEmpty()) {
+            allMentionCandidates
+        } else {
+            allMentionCandidates.filter { candidate ->
+                candidate.handle.contains(activeMentionQuery, ignoreCase = true) ||
+                    candidate.displayName.contains(activeMentionQuery, ignoreCase = true) ||
+                    candidate.subtitle.contains(activeMentionQuery, ignoreCase = true) ||
+                    candidate.id.contains(activeMentionQuery, ignoreCase = true)
+            }
+        }
+    }
 
     DisposableEffect(conversationId, workspaceId) {
         viewModel.selectConversation(conversationId, workspaceId)
@@ -205,6 +334,108 @@ fun ChatThreadScreen(
             },
         bottomBar = {
             Column {
+                // Live @Mention Suggestions Popup
+                if (filteredMentionCandidates.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AlternateEmail,
+                                    contentDescription = "Mentions",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isGroupConversation) "Mention a member or @all" else "Mention user",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 200.dp),
+                            ) {
+                                items(filteredMentionCandidates, key = { it.id }) { candidate ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val match = activeMentionMatch
+                                                if (match != null) {
+                                                    val atIndex = draftText.lastIndexOf('@')
+                                                    if (atIndex >= 0) {
+                                                        draftText = draftText.substring(0, atIndex) + "@${candidate.handle} "
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (candidate.isAll) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Groups,
+                                                    contentDescription = "Mention all",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(19.dp),
+                                                )
+                                            }
+                                        } else {
+                                            ActionFlowAvatar(
+                                                initials = candidate.initials,
+                                                online = candidate.online,
+                                                isGroup = false,
+                                                size = 34.dp,
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (candidate.isAll) "@all" else candidate.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (candidate.isAll) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = candidate.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (showEmojiQuickRow) {
                     QuickEmojiReactionRow(
                         onEmojiSelected = { emoji ->

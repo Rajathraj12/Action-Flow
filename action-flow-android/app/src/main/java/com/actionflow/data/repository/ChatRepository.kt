@@ -197,6 +197,16 @@ class ChatRepository(
             val isActiveConv = activeConversationId != null &&
                     (convId.isEmpty() || convId == activeConversationId)
 
+            val targetConv = _conversations.value.find { it.effectiveId == convId }
+            val isGroupConv = targetConv?.type.equals("GROUP", ignoreCase = true)
+            val convDisplayName = targetConv?.effectiveName?.ifBlank { "Group Chat" } ?: "Group Chat"
+
+            val mentionMatch = if (!isMine && text.isNotBlank()) {
+                detectMentionForCurrentUser(text = text, isGroupChat = isGroupConv)
+            } else {
+                MentionMatch.NONE
+            }
+
             if (isActiveConv) {
                 val targetConvId = convId.ifEmpty { activeConversationId ?: "" }
                 val currentList = _messages.value
@@ -221,6 +231,19 @@ class ChatRepository(
                 } else {
                     _messages.value = newList
                 }
+
+                // Still alert the user immediately if explicitly mentioned (@username or @all in group chat)
+                if (!isMine && mentionMatch != MentionMatch.NONE) {
+                    notifyMention(
+                        senderName = senderName.ifEmpty { "Colleague" },
+                        groupName = convDisplayName,
+                        isGroupConv = isGroupConv,
+                        messageText = text,
+                        convId = convId,
+                        msgId = incomingMessage.effectiveId,
+                        mentionMatch = mentionMatch
+                    )
+                }
             } else {
                 // Keep inactive conversation cache updated in background too
                 if (convId.isNotEmpty()) {
@@ -230,15 +253,27 @@ class ChatRepository(
                     }
                 }
                 if (!isMine) {
-                    // Show native notification banner for incoming message from colleague
-                    NetworkClient.applicationContext?.let { ctx ->
-                        NotificationHelper.showNotification(
-                            context = ctx,
-                            title = "New message from ${senderName.ifEmpty { "Colleague" }}",
-                            body = text.ifEmpty { "Sent a message" },
-                            destinationType = "conversation",
-                            destinationId = convId
+                    if (mentionMatch != MentionMatch.NONE) {
+                        notifyMention(
+                            senderName = senderName.ifEmpty { "Colleague" },
+                            groupName = convDisplayName,
+                            isGroupConv = isGroupConv,
+                            messageText = text,
+                            convId = convId,
+                            msgId = incomingMessage.effectiveId,
+                            mentionMatch = mentionMatch
                         )
+                    } else {
+                        // Show standard native notification banner for incoming message from colleague
+                        NetworkClient.applicationContext?.let { ctx ->
+                            NotificationHelper.showNotification(
+                                context = ctx,
+                                title = "New message from ${senderName.ifEmpty { "Colleague" }}",
+                                body = text.ifEmpty { "Sent a message" },
+                                destinationType = "conversation",
+                                destinationId = convId
+                            )
+                        }
                     }
                 }
             }
@@ -566,5 +601,65 @@ class ChatRepository(
         )
         _conversations.value = listOf(res.conversation) + _conversations.value.filterNot { it.effectiveId == res.conversation.effectiveId }
         res.conversation
+    }
+
+    private enum class MentionMatch { NONE, DIRECT, ALL }
+
+    private fun detectMentionForCurrentUser(text: String, isGroupChat: Boolean): MentionMatch {
+        if (!text.contains('@')) return MentionMatch.NONE
+        val mentionRegex = Regex("(?<=^|\\s)@([A-Za-z0-9._-]+)")
+        val tokens = mentionRegex.findAll(text).map { it.groupValues[1].lowercase() }.toList()
+        if (tokens.isEmpty()) return MentionMatch.NONE
+
+        val me = AuthRepository.currentUserFlow.value
+        val myHandles = buildSet {
+            me?.displayName?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
+                add(name.lowercase())
+                add(name.lowercase().replace(Regex("\\s+"), ""))
+                add(name.lowercase().replace(Regex("\\s+"), "_"))
+                name.split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+            }
+            me?.email?.substringBefore("@")?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+            me?.uid?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+            NetworkClient.currentUserId?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+        }
+
+        if (tokens.any { it in myHandles }) {
+            return MentionMatch.DIRECT
+        }
+        if (isGroupChat && tokens.any { it == "all" }) {
+            return MentionMatch.ALL
+        }
+        return MentionMatch.NONE
+    }
+
+    private fun notifyMention(
+        senderName: String,
+        groupName: String,
+        isGroupConv: Boolean,
+        messageText: String,
+        convId: String,
+        msgId: String,
+        mentionMatch: MentionMatch
+    ) {
+        val ctx = NetworkClient.applicationContext ?: return
+        val title = when (mentionMatch) {
+            MentionMatch.DIRECT -> if (isGroupConv) {
+                "$senderName mentioned you in $groupName"
+            } else {
+                "$senderName mentioned you"
+            }
+            MentionMatch.ALL -> "$senderName mentioned @all in $groupName"
+            MentionMatch.NONE -> return
+        }
+        val notifId = kotlin.math.abs(("mention_${convId}_$msgId").hashCode())
+        NotificationHelper.showNotification(
+            context = ctx,
+            title = title,
+            body = messageText.ifBlank { "Mentioned you in a message" },
+            destinationType = "conversation",
+            destinationId = convId,
+            explicitNotificationId = notifId
+        )
     }
 }

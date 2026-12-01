@@ -26,7 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.actionflow.data.models.Message
@@ -107,12 +111,53 @@ fun MessageBubble(
                     )
                 }
 
-                // Message Text
-                Text(
-                    text = message.effectiveText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (message.isDeletedForEveryone || message.isDeleted) textColor.copy(alpha = 0.6f) else textColor,
-                )
+                // Message Text with @mention & @all highlighting
+                val isDeletedMsg = message.isDeletedForEveryone || message.isDeleted
+                val rawText = message.effectiveText
+                val mentionAccent = if (isMine) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.primary
+                val annotatedText = remember(rawText, isDeletedMsg, mentionAccent) {
+                    if (isDeletedMsg || !rawText.contains('@')) {
+                        null
+                    } else {
+                        val regex = Regex("(?<=^|\\s)@[A-Za-z0-9._-]+")
+                        buildAnnotatedString {
+                            var lastIndex = 0
+                            for (match in regex.findAll(rawText)) {
+                                if (match.range.first > lastIndex) {
+                                    append(rawText.substring(lastIndex, match.range.first))
+                                }
+                                val token = match.value
+                                val isAll = token.equals("@all", ignoreCase = true)
+                                withStyle(
+                                    SpanStyle(
+                                        color = if (isAll) Color(0xFFFBBF24) else mentionAccent,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                ) {
+                                    append(token)
+                                }
+                                lastIndex = match.range.last + 1
+                            }
+                            if (lastIndex < rawText.length) {
+                                append(rawText.substring(lastIndex))
+                            }
+                        }
+                    }
+                }
+
+                if (annotatedText != null) {
+                    Text(
+                        text = annotatedText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = textColor,
+                    )
+                } else {
+                    Text(
+                        text = rawText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (isDeletedMsg) textColor.copy(alpha = 0.6f) else textColor,
+                    )
+                }
 
                 // AI Task Detection Badge (if AI detected action item in message)
                 if (message.aiTaskDetection?.isTaskCandidate == true && (!message.isDeletedForEveryone) && (!message.isDeleted)) {
