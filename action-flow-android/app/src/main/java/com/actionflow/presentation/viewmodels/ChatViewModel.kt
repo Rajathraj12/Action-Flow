@@ -59,24 +59,26 @@ class ChatViewModel(
 
     fun loadConversations(workspaceId: String) {
         if (workspaceId.isBlank()) {
-            Log.w(tag, "loadConversations called with blank workspaceId")
+            Log.w(tag, "loadConversations called with blank workspaceId — keeping cached conversations")
             _uiState.value = _uiState.value.copy(
-                conversations = emptyList(),
-                filteredConversations = emptyList(),
                 isLoading = false,
-                lastHttpStatus = "Blank workspace ID"
+                lastHttpStatus = "Waiting for workspace..."
             )
             return
         }
         viewModelScope.launch {
             Log.d(tag, "loadConversations starting for workspaceId: $workspaceId")
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            val hasCached = _uiState.value.conversations.isNotEmpty()
+            if (!hasCached) {
+                _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            }
             val result = repository.fetchConversations(workspaceId)
             result.onFailure { err ->
                 Log.e(tag, "loadConversations failed for $workspaceId: ${err.message}", err)
+                val stillHasData = _uiState.value.conversations.isNotEmpty()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = err.message ?: "Failed to load conversations"
+                    error = if (stillHasData) null else (err.message ?: "Failed to load conversations")
                 )
                 applyFilters()
             }.onSuccess { list ->

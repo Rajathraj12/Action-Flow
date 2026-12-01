@@ -3,16 +3,15 @@ package com.actionflow.presentation.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -135,24 +134,18 @@ fun DynamicIslandTaskCapsule(
     val statusBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topInset = if (statusBarHeight > 0.dp) statusBarHeight else 28.dp
     val pillHeight = 30.dp
-    val pillTopOffset = ((topInset - pillHeight) / 2f).coerceAtLeast(6.dp)
+    val pillTopOffset = topInset + 4.dp
 
-    // Smooth iOS-style Dynamic Island spring morph animations
-    val cornerRadius by animateDpAsState(
-        targetValue = if (isExpanded) 34.dp else 50.dp,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
+    // Single coordinated transition for seamless 60/120fps Dynamic Island morphing
+    val islandTransition = updateTransition(targetState = isExpanded, label = "islandTransition")
+    val cornerRadius by islandTransition.animateDp(
+        transitionSpec = { tween(durationMillis = 260, easing = FastOutSlowInEasing) },
         label = "islandCornerRadius",
-    )
-    val horizontalInset by animateDpAsState(
-        targetValue = if (isExpanded) 10.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
-        label = "islandHorizontalInset",
-    )
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (isExpanded) 0.45f else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "islandScrimAlpha",
-    )
+    ) { expanded ->
+        if (expanded) 30.dp else 18.dp
+    }
+    val safeCornerRadius = cornerRadius.coerceAtLeast(0.dp)
+    val safeTopOffset = pillTopOffset.coerceAtLeast(0.dp)
 
     val islandBlack = Color(0xFF000000)
     val cardBg = Color(0xFF111827)
@@ -204,12 +197,16 @@ fun DynamicIslandTaskCapsule(
             modifier = if (isExpanded) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopCenter,
         ) {
-            // Animated dark scrim behind the expanded Dynamic Island (tap anywhere outside to collapse)
-            if (isExpanded || scrimAlpha > 0.01f) {
+            // GPU-composited dark scrim behind the expanded Dynamic Island (tap anywhere outside to collapse)
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(150)),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = scrimAlpha))
+                        .background(Color.Black.copy(alpha = 0.45f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -217,76 +214,52 @@ fun DynamicIslandTaskCapsule(
                 )
             }
 
-            // Single Morphing Pure-Black Dynamic Island Container (Image 1 <-> Image 2)
+            // Single Morphing Pure-Black Dynamic Island Container
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = pillTopOffset, start = horizontalInset, end = horizontalInset),
+                    .padding(top = safeTopOffset, start = 10.dp, end = 10.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                val islandShape = RoundedCornerShape(cornerRadius)
+                val islandShape = RoundedCornerShape(safeCornerRadius)
 
-                // Extended invisible touch wrapper only when collapsed so taps near cutout always register
-                val outerModifier = if (!isExpanded) {
-                    Modifier
-                        .pointerInput(Unit) { detectTapGestures(onTap = { openIsland() }) }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = openIsland,
+                Surface(
+                    shape = islandShape,
+                    color = islandBlack,
+                    shadowElevation = if (isExpanded) 12.dp else 4.dp,
+                    modifier = Modifier
+                        .clip(islandShape)
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = if (isExpanded) 0.12f else 0.08f),
+                            shape = islandShape,
                         )
-                        .padding(horizontal = 24.dp)
-                        .padding(bottom = 28.dp)
-                } else {
-                    Modifier.fillMaxWidth()
-                }
-
-                Box(
-                    modifier = outerModifier,
-                    contentAlignment = Alignment.TopCenter,
+                        .then(
+                            if (!isExpanded) Modifier.clickable { openIsland() }
+                            else Modifier
+                        ),
                 ) {
-                    Surface(
-                        shape = islandShape,
-                        color = islandBlack,
-                        shadowElevation = if (isExpanded) 22.dp else 4.dp,
-                        modifier = Modifier
-                            .animateContentSize(
-                                animationSpec = spring(
-                                    dampingRatio = 0.74f,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            )
-                            .then(
-                                if (isExpanded) Modifier.fillMaxWidth()
-                                else Modifier
-                            )
-                            .clip(islandShape)
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = if (isExpanded) 0.12f else 0.08f),
-                                shape = islandShape,
-                            )
-                            .then(
-                                if (!isExpanded) Modifier.clickable { openIsland() }
-                                else Modifier
-                            ),
-                    ) {
-                        AnimatedContent(
-                            targetState = isExpanded,
-                            transitionSpec = {
-                                (fadeIn(tween(200, delayMillis = 50)) + scaleIn(
-                                    initialScale = 0.92f,
-                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-                                )) togetherWith (fadeOut(tween(120)) + scaleOut(targetScale = 0.94f))
-                            },
-                            label = "dynamicIslandMorph",
-                        ) { expanded ->
+                    islandTransition.AnimatedContent(
+                        transitionSpec = {
+                            (fadeIn(tween(180, delayMillis = 40, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(90, easing = FastOutSlowInEasing)))
+                                .using(
+                                    SizeTransform(clip = true) { _, _ ->
+                                        spring(
+                                            dampingRatio = 0.86f,
+                                            stiffness = Spring.StiffnessMedium,
+                                        )
+                                    }
+                                )
+                        },
+                        contentAlignment = Alignment.TopCenter,
+                    ) { expanded ->
                             if (!expanded) {
-                                // Compact Pill State (Image 1) — centered around the physical camera cutout
+                                // Compact Pill State — positioned cleanly right below the status bar & camera notch
                                 Row(
                                     modifier = Modifier
                                         .height(pillHeight)
-                                        .padding(horizontal = 8.dp),
+                                        .padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
@@ -304,16 +277,20 @@ fun DynamicIslandTaskCapsule(
                                             modifier = Modifier.size(11.dp),
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "$ongoingCount",
+                                        text = "$ongoingCount Ongoing",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = textPrimary,
                                         maxLines = 1,
                                     )
 
-                                    Spacer(modifier = Modifier.width(44.dp))
+                                    Text(
+                                        text = " • ",
+                                        fontSize = 11.sp,
+                                        color = textSecondary,
+                                    )
 
                                     Box(
                                         modifier = Modifier
@@ -331,7 +308,7 @@ fun DynamicIslandTaskCapsule(
                                     )
                                 }
                             } else {
-                                // Expanded Dynamic Island State (Image 2) — Live Workspace Tasks
+                                // Expanded Dynamic Island State — Live Workspace Tasks
                                 val displayedTasks = when (activeTab) {
                                     "ONGOING" -> inProgressTasks
                                     "ASSIGNED" -> assignedTasks
@@ -341,7 +318,7 @@ fun DynamicIslandTaskCapsule(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = (topInset - pillTopOffset + 4.dp).coerceAtLeast(26.dp)),
+                                        .padding(top = 6.dp),
                                 ) {
                                     // Header
                                     Row(
@@ -390,36 +367,38 @@ fun DynamicIslandTaskCapsule(
                                             )
                                         }
 
-                                        IconButton(
-                                            onClick = {
-                                                DynamicIslandController.close()
-                                                onClick()
-                                            },
+                                        Box(
                                             modifier = Modifier
-                                                .size(32.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(Color.White.copy(alpha = 0.09f)),
+                                                .background(Color.White.copy(alpha = 0.10f))
+                                                .clickable {
+                                                    DynamicIslandController.close()
+                                                    onClick()
+                                                },
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Add,
                                                 contentDescription = "New Task",
                                                 tint = textPrimary,
-                                                modifier = Modifier.size(17.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        IconButton(
-                                            onClick = { DynamicIslandController.close() },
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Box(
                                             modifier = Modifier
-                                                .size(32.dp)
+                                                .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(Color.White.copy(alpha = 0.09f)),
+                                                .background(Color.White.copy(alpha = 0.10f))
+                                                .clickable { DynamicIslandController.close() },
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
                                                 contentDescription = "Close",
                                                 tint = textSecondary,
-                                                modifier = Modifier.size(17.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                     }
@@ -498,7 +477,10 @@ fun DynamicIslandTaskCapsule(
                                                 .heightIn(max = 320.dp)
                                                 .padding(horizontal = 14.dp),
                                         ) {
-                                            items(displayedTasks, key = { it.effectiveId }) { task ->
+                                            itemsIndexed(
+                                                displayedTasks,
+                                                key = { index, task -> task.effectiveId.ifBlank { "task_$index" } },
+                                            ) { _, task ->
                                                 LiveIslandTaskCard(
                                                     task = task,
                                                     cardBg = cardBg,
@@ -545,7 +527,6 @@ fun DynamicIslandTaskCapsule(
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -692,7 +673,7 @@ private fun LiveIslandTaskCard(
                     )
                 }
 
-                val shortDate = formatShortDueDate(task.dueDate)
+                val shortDate = remember(task.dueDate) { formatShortDueDate(task.dueDate) }
                 if (shortDate.isNotEmpty()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(

@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -22,6 +23,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import com.actionflow.presentation.components.ActionFlowBottomBar
 import com.actionflow.presentation.components.ActionFlowTopBar
+import com.actionflow.presentation.components.DynamicIslandController
 import com.actionflow.presentation.components.DynamicIslandTaskCapsule
 import com.actionflow.presentation.screens.chat.ChatListScreen
 import com.actionflow.presentation.screens.chat.ChatThreadScreen
@@ -60,14 +62,28 @@ fun ActionFlowNavGraph(
     val activeWorkspaceTasks = taskState.tasks.filter { !it.isDone }
     val totalPendingTasks = activeWorkspaceTasks.size
 
-    // Context-aware tasks for the global Dynamic Island (prioritize active chat's tasks when in a chat)
+    // Show Dynamic Island ONLY when inside a Group Chat
     val currentConvId = navBackStackEntry?.arguments?.getString("conversationId")
-    val islandTasks = if (!currentConvId.isNullOrEmpty()) {
+    val isInGroupChat = currentRoute == Screen.ChatThread.route &&
+        !currentConvId.isNullOrEmpty() &&
+        chatState.conversations
+            .find { it.effectiveId == currentConvId }
+            ?.type.equals("GROUP", ignoreCase = true)
+
+    LaunchedEffect(isInGroupChat) {
+        if (!isInGroupChat) {
+            DynamicIslandController.close()
+        }
+    }
+
+    val islandTasks = if (isInGroupChat) {
         val convSpecific = activeWorkspaceTasks.filter { it.sourceConversationId == currentConvId }
         if (convSpecific.isNotEmpty()) convSpecific else activeWorkspaceTasks
     } else {
-        activeWorkspaceTasks
+        emptyList()
     }
+
+    val groupChatIslandClearance = if (isInGroupChat && islandTasks.isNotEmpty()) 36.dp else 0.dp
 
     val isTopLevelRoute = currentRoute in listOf(
         Screen.ChatList.route,
@@ -80,17 +96,17 @@ fun ActionFlowNavGraph(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
-        topBar = {
-            if (isTopLevelRoute) {
-                ActionFlowTopBar(
-                    workspaceName = activeWsName,
-                    onWorkspaceClick = { workspaceViewModel.loadWorkspaces() },
-                    onSearchClick = { navController.navigate(Screen.GlobalSearch.route) },
-                    onNotificationsClick = { /* Opens Notification drawer */ },
-                    unreadNotificationCount = 3,
-                )
-            }
-        },
+            topBar = {
+                if (isTopLevelRoute) {
+                    ActionFlowTopBar(
+                        workspaceName = activeWsName,
+                        onWorkspaceClick = { workspaceViewModel.loadWorkspaces() },
+                        onSearchClick = { navController.navigate(Screen.GlobalSearch.route) },
+                        onNotificationsClick = { /* Opens Notification drawer */ },
+                        unreadNotificationCount = 3,
+                    )
+                }
+            },
         bottomBar = {
             if (isTopLevelRoute) {
                 ActionFlowBottomBar(
@@ -153,6 +169,7 @@ fun ActionFlowNavGraph(
                     workspaceId = activeWsId,
                     viewModel = chatViewModel,
                     ongoingTasks = ongoingTasksForChat,
+                    topExtraPadding = groupChatIslandClearance,
                     onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
                     onOpenAllTasksClick = {
                         navController.navigate(Screen.Tasks.route) {
@@ -222,21 +239,23 @@ fun ActionFlowNavGraph(
         }
         }
 
-        // Persistent Dynamic Island centered behind the camera cutout across ALL screens
-        DynamicIslandTaskCapsule(
-            ongoingCount = islandTasks.size,
-            latestTaskTitle = islandTasks.firstOrNull()?.title.orEmpty(),
-            workspaceName = activeWsName,
-            ongoingTasks = islandTasks,
-            onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
-            onClick = {
-                navController.navigate(Screen.Tasks.route) {
-                    popUpTo(Screen.ChatList.route) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            },
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
+        // Dynamic Island — shown only inside Group Chats
+        if (isInGroupChat) {
+            DynamicIslandTaskCapsule(
+                ongoingCount = islandTasks.size,
+                latestTaskTitle = islandTasks.firstOrNull()?.title.orEmpty(),
+                workspaceName = activeWsName,
+                ongoingTasks = islandTasks,
+                onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
+                onClick = {
+                    navController.navigate(Screen.Tasks.route) {
+                        popUpTo(Screen.ChatList.route) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
     }
 }

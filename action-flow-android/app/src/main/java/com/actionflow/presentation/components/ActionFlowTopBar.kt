@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.actionflow.R
@@ -44,6 +45,7 @@ fun ActionFlowTopBar(
     onSearchClick: () -> Unit,
     onNotificationsClick: () -> Unit,
     unreadNotificationCount: Int = 0,
+    topExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -60,6 +62,7 @@ fun ActionFlowTopBar(
                         WindowInsetsSides.Top + WindowInsetsSides.Horizontal
                     )
                 )
+                .padding(top = topExtraPadding)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,

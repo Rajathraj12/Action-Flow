@@ -144,6 +144,32 @@ object LocalCacheStore {
         }
     }
 
+    fun getLatestConversations(): List<Conversation> {
+        val db = getDb() ?: return emptyList()
+        return try {
+            db.query(
+                CacheDbHelper.TABLE_CONVERSATIONS,
+                arrayOf("payload"),
+                null,
+                null,
+                null,
+                null,
+                "updated_at DESC",
+                "1"
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val raw = cursor.getString(0)
+                    json.decodeFromString<List<Conversation>>(raw)
+                } else {
+                    emptyList()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read latest cached conversations: ${e.message}")
+            emptyList()
+        }
+    }
+
     // --- SQLite Messages Cache ---
 
     fun saveMessages(conversationId: String, messages: List<Message>) {

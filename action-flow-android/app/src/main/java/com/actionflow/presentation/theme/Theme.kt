@@ -90,9 +90,9 @@ fun ActionFlowTheme(
             val window = (view.context as Activity).window
             if (android.os.Build.VERSION.SDK_INT < 35) {
                 @Suppress("DEPRECATION")
-                window.statusBarColor = colorScheme.background.toArgb()
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = colorScheme.surface.toArgb()
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
             val insetsController = WindowCompat.getInsetsController(window, view)
             insetsController.isAppearanceLightStatusBars = !darkTheme

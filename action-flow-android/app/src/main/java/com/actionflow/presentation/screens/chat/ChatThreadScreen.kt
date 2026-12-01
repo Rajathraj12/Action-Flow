@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -95,6 +96,7 @@ fun ChatThreadScreen(
     modifier: Modifier = Modifier,
     workspaceId: String? = null,
     ongoingTasks: List<Task> = emptyList(),
+    topExtraPadding: Dp = 0.dp,
     onToggleTaskStatus: (Task) -> Unit = {},
     onOpenAllTasksClick: () -> Unit = {},
 ) {
@@ -151,6 +153,7 @@ fun ChatThreadScreen(
                                     WindowInsetsSides.Top + WindowInsetsSides.Horizontal
                                 )
                             )
+                            .padding(top = topExtraPadding)
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

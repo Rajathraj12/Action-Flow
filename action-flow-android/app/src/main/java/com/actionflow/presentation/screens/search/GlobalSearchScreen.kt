@@ -16,12 +16,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
 fun GlobalSearchScreen(
     onBackClick: () -> Unit,
+    topExtraPadding: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     var query by remember { mutableStateOf("") }
@@ -36,6 +38,7 @@ fun GlobalSearchScreen(
                     WindowInsetsSides.Top + WindowInsetsSides.Horizontal
                 )
             )
+            .padding(top = topExtraPadding)
     ) {
         // Search Header Bar
         Surface(

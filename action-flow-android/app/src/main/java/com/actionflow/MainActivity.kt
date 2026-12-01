@@ -42,34 +42,6 @@ class MainActivity : ComponentActivity() {
     private val taskViewModel: TaskViewModel by viewModels()
     private val dashboardViewModel: DashboardViewModel by viewModels()
     private var notificationRepository: NotificationRepository? = null
-    private var islandDownX = 0f
-    private var islandDownY = 0f
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        val density = resources.displayMetrics.density
-        val screenWidth = resources.displayMetrics.widthPixels.toFloat()
-        val centerHalfBand = 120f * density
-        val maxIslandY = 72f * density
-        val isInIslandBand = abs(ev.x - screenWidth / 2f) <= centerHalfBand && ev.y <= maxIslandY
-
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                islandDownX = ev.x
-                islandDownY = ev.y
-            }
-            MotionEvent.ACTION_UP -> {
-                val moved = abs(ev.x - islandDownX) + abs(ev.y - islandDownY)
-                if (isInIslandBand && moved < 24f * density &&
-                    DynamicIslandController.hasActiveTasks &&
-                    !DynamicIslandController.isExpanded.value
-                ) {
-                    DynamicIslandController.open()
-                    return true
-                }
-            }
-        }
-        return super.dispatchTouchEvent(ev)
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,14 +68,19 @@ class MainActivity : ComponentActivity() {
             val authState by authViewModel.uiState.collectAsState()
             val workspaceState by workspaceViewModel.uiState.collectAsState()
 
-            LaunchedEffect(workspaceState.activeWorkspace) {
-                workspaceState.activeWorkspace?.let { ws ->
-                    val wsId = ws.effectiveId
-                    if (wsId.isNotEmpty()) {
-                        chatViewModel.loadConversations(wsId)
-                        taskViewModel.loadTasks(wsId)
-                        dashboardViewModel.loadDashboard(wsId)
-                    }
+            // Re-sync workspaces & data automatically once auth token is ready on cold launch
+            LaunchedEffect(authState.token) {
+                if (!authState.token.isNullOrBlank()) {
+                    workspaceViewModel.loadWorkspaces()
+                }
+            }
+
+            LaunchedEffect(authState.token, workspaceState.activeWorkspace) {
+                val wsId = workspaceState.activeWorkspace?.effectiveId.orEmpty()
+                if (wsId.isNotEmpty() && !authState.token.isNullOrBlank()) {
+                    chatViewModel.loadConversations(wsId)
+                    taskViewModel.loadTasks(wsId)
+                    dashboardViewModel.loadDashboard(wsId)
                 }
             }
 

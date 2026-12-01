@@ -80,6 +80,19 @@ class ChatRepository(
     }
 
     init {
+        // Hydrate cached conversations immediately on app startup (0ms) so user never sees empty/Retry Sync
+        val cachedWsId = LocalCacheStore.getActiveWorkspace()?.effectiveId
+        val initialConvs = if (!cachedWsId.isNullOrBlank()) {
+            lastWorkspaceId = cachedWsId
+            LocalCacheStore.getConversations(cachedWsId).ifEmpty { LocalCacheStore.getLatestConversations() }
+        } else {
+            LocalCacheStore.getLatestConversations()
+        }
+        if (initialConvs.isNotEmpty()) {
+            _conversations.value = initialConvs
+            cachedWsId?.let { conversationsCache[it] = initialConvs }
+        }
+
         // Subscribe to real-time message events from Socket.IO
         repositoryScope.launch {
             socketManager.messageEvents.collect { (event, json) ->
