@@ -2,6 +2,7 @@ package com.actionflow.presentation.viewmodels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.models.Task
 import com.actionflow.data.repository.TaskRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,16 +113,28 @@ class TaskViewModel(
         }
     }
 
+    fun deleteTask(task: Task) {
+        viewModelScope.launch {
+            repository.deleteTask(
+                workspaceId = task.workspaceId,
+                taskId = task.effectiveId
+            )
+        }
+    }
+
     private fun applyFilters() {
         val all = _uiState.value.tasks
         val tab = _uiState.value.activeTab
         val priority = _uiState.value.priorityFilter
         val query = _uiState.value.searchQuery.trim().lowercase()
+        val meId = NetworkClient.currentUserId
 
         val filtered = all.filter { task ->
             val matchesTab = when (tab) {
+                "ASSIGNED" -> meId.isNullOrEmpty() || task.assignee?.uid == meId || task.assigneeId == meId
+                "CREATED" -> meId.isNullOrEmpty() || task.createdBy?.uid == meId || task.creator?.uid == meId || task.creatorId == meId
                 "COMPLETED" -> task.isDone
-                "OVERDUE" -> !task.isDone && (task.isOverdue || (!task.dueDate.isNullOrBlank()))
+                "OVERDUE" -> !task.isDone && task.isOverdue
                 else -> true
             }
             val matchesPriority = if (priority != "ALL") task.priority.uppercase() == priority else true

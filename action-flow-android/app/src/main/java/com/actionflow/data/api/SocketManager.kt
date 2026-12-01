@@ -4,7 +4,9 @@ import android.util.Log
 import io.socket.client.IO
 import io.socket.client.Socket
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 class SocketManager {
@@ -12,6 +14,9 @@ class SocketManager {
     private val tag = "ActionFlowSocket"
     private var currentToken: String? = null
     private var currentBaseUrl: String? = null
+
+    private val _connectionState = MutableStateFlow("Disconnected")
+    val connectionState = _connectionState.asStateFlow()
 
     // Real-time Event Streams
     private val _messageEvents = MutableSharedFlow<Pair<String, JSONObject>>(extraBufferCapacity = 64)
@@ -57,12 +62,15 @@ class SocketManager {
 
             socket = IO.socket(baseUrl, options).apply {
                 on(Socket.EVENT_CONNECT) {
+                    _connectionState.value = "Connected"
                     Log.d(tag, "[Socket CONNECTED] Connected to ActionFlow Socket.IO server at $baseUrl (socket ID: ${id()})")
                 }
                 on(Socket.EVENT_DISCONNECT) { args ->
+                    _connectionState.value = "Disconnected"
                     Log.d(tag, "[Socket DISCONNECTED] Reason: ${args.getOrNull(0)}")
                 }
                 on(Socket.EVENT_CONNECT_ERROR) { args ->
+                    _connectionState.value = "Disconnected"
                     Log.w(tag, "[Socket CONNECT_ERROR] Connection error: ${args.getOrNull(0)}")
                 }
 

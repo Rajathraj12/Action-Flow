@@ -66,6 +66,9 @@ data class EditMessageRequest(val text: String)
 data class DeleteMessageRequest(val deleteType: String = "everyone")
 
 @Serializable
+data class AiExtractionsResponse(val extractions: List<AiSuggestion> = emptyList())
+
+@Serializable
 data class DetectTaskRequest(
     val workspaceId: String,
     val conversationId: String,
@@ -112,6 +115,12 @@ data class UpdateTaskRequest(
     val dueDate: String? = null,
     val assigneeId: String? = null
 )
+
+@Serializable
+data class UpdateTaskStatusRequest(val status: String)
+
+@Serializable
+data class UpdateTaskAssigneeRequest(val assigneeId: String)
 
 @Serializable
 data class FcmTokenRequest(
@@ -200,9 +209,12 @@ interface ActionFlowApiService {
         @Body body: DeleteMessageRequest
     ): SimpleSuccessResponse
 
-    // AI Task Detection
+    // AI Task Detection & Extractions
     @POST("api/ai/detect-task")
     suspend fun detectTask(@Body body: DetectTaskRequest): DetectTaskResponse
+
+    @GET("api/ai/workspaces/{id}/extractions")
+    suspend fun getAiExtractions(@Path("id") workspaceId: String): AiExtractionsResponse
 
     // Tasks
     @GET("api/workspaces/{id}/tasks")
@@ -232,6 +244,20 @@ interface ActionFlowApiService {
         @Path("id") workspaceId: String,
         @Path("taskId") taskId: String,
         @Body body: UpdateTaskRequest
+    ): SingleTaskResponse
+
+    @PATCH("api/workspaces/{id}/tasks/{taskId}/status")
+    suspend fun updateTaskStatus(
+        @Path("id") workspaceId: String,
+        @Path("taskId") taskId: String,
+        @Body body: UpdateTaskStatusRequest
+    ): SingleTaskResponse
+
+    @PATCH("api/workspaces/{id}/tasks/{taskId}/assignee")
+    suspend fun updateTaskAssignee(
+        @Path("id") workspaceId: String,
+        @Path("taskId") taskId: String,
+        @Body body: UpdateTaskAssigneeRequest
     ): SingleTaskResponse
 
     @DELETE("api/workspaces/{id}/tasks/{taskId}")

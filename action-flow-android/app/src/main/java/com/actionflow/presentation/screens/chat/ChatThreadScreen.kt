@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.actionflow.data.models.Message
+import com.actionflow.data.models.Task
 import com.actionflow.data.models.formatIsoTime
 import com.actionflow.presentation.components.ActionFlowAvatar
 import com.actionflow.presentation.components.DynamicIslandTaskCapsule
@@ -77,6 +80,7 @@ import com.actionflow.presentation.components.MessageBubble
 import com.actionflow.presentation.components.MessageInputBar
 import com.actionflow.presentation.components.PriorityBadge
 import com.actionflow.presentation.components.QuickEmojiReactionRow
+import com.actionflow.presentation.components.TaskCard
 import com.actionflow.presentation.viewmodels.ChatViewModel
 import kotlinx.coroutines.launch
 
@@ -90,6 +94,9 @@ fun ChatThreadScreen(
     onConvertTaskClick: (Message) -> Unit,
     modifier: Modifier = Modifier,
     workspaceId: String? = null,
+    ongoingTasks: List<Task> = emptyList(),
+    onToggleTaskStatus: (Task) -> Unit = {},
+    onOpenAllTasksClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val conv = uiState.activeConversation
@@ -102,6 +109,7 @@ fun ChatThreadScreen(
     var selectedMessageForOptions by remember { mutableStateOf<Message?>(null) }
     var messageForInfo by remember { mutableStateOf<Message?>(null) }
     var messageForDelete by remember { mutableStateOf<Message?>(null) }
+    var showOngoingTasksSheet by remember { mutableStateOf(false) }
     var showEmojiQuickRow by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -129,69 +137,69 @@ fun ChatThreadScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 1.dp,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(
-                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-                            )
-                        )
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            topBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 1.dp,
                 ) {
-                    IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-
-                    ActionFlowAvatar(
-                        initials = conv?.effectiveInitials ?: "U",
-                        online = conv?.online ?: false,
-                        isGroup = conv?.type == "GROUP",
-                        size = 38.dp,
-                        onClick = onGroupInfoClick,
-                    )
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .clickable { onGroupInfoClick() },
+                            .fillMaxWidth()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                                )
+                            )
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = conv?.effectiveName ?: "Conversation",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (conv?.online == true) "Online" else if (conv?.type == "GROUP") "${conv.participantCount} members" else "Offline",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (conv?.online == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                        IconButton(onClick = onBackClick) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
 
-                    IconButton(onClick = {}) {
-                        Icon(Icons.Default.Call, contentDescription = "Audio Call", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = {}) {
-                        Icon(Icons.Default.Videocam, contentDescription = "Video Call", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onGroupInfoClick) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ActionFlowAvatar(
+                            initials = conv?.effectiveInitials ?: "U",
+                            online = conv?.online ?: false,
+                            isGroup = conv?.type == "GROUP",
+                            size = 38.dp,
+                            onClick = onGroupInfoClick,
+                        )
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onGroupInfoClick() },
+                        ) {
+                            Text(
+                                text = conv?.effectiveName ?: "Conversation",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (conv?.online == true) "Online" else if (conv?.type == "GROUP") "${conv.participantCount} members" else "Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (conv?.online == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        IconButton(onClick = {}) {
+                            Icon(Icons.Default.Call, contentDescription = "Audio Call", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = {}) {
+                            Icon(Icons.Default.Videocam, contentDescription = "Video Call", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = onGroupInfoClick) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
-            }
-        },
+            },
         bottomBar = {
             Column {
                 if (showEmojiQuickRow) {
@@ -287,13 +295,6 @@ fun ChatThreadScreen(
                 .background(MaterialTheme.colorScheme.background),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top Dynamic Island for active tasks
-                DynamicIslandTaskCapsule(
-                    ongoingCount = 2,
-                    latestTaskTitle = "Review authentication & session handling",
-                    onClick = {},
-                )
-
                 // Message Canvas
                 LazyColumn(
                     state = listState,
@@ -637,6 +638,84 @@ fun ChatThreadScreen(
                 }
             },
         )
+    }
+
+    // Ongoing Tasks Interactive Bottom Sheet (opened from Dynamic Island Capsule)
+    if (showOngoingTasksSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showOngoingTasksSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                        )
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Ongoing Tasks (${ongoingTasks.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    TextButton(
+                        onClick = {
+                            showOngoingTasksSheet = false
+                            onOpenAllTasksClick()
+                        },
+                    ) {
+                        Text(
+                            text = "View All",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (ongoingTasks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "All caught up! No ongoing tasks.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        items(ongoingTasks, key = { it.effectiveId }) { task ->
+                            TaskCard(
+                                task = task,
+                                onTaskClick = {
+                                    showOngoingTasksSheet = false
+                                    onOpenAllTasksClick()
+                                },
+                                onStatusToggle = { onToggleTaskStatus(task) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

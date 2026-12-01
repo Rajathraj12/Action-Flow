@@ -214,4 +214,38 @@ class ChatViewModel(
             aiDetectionError = null
         )
     }
+
+    fun createDirectConversation(
+        workspaceId: String,
+        participantId: String,
+        onCreated: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.createDirectConversation(workspaceId, participantId)
+            result.onSuccess { conv ->
+                onCreated(conv.effectiveId)
+            }.onFailure { err ->
+                onError(err.message ?: "Failed to start direct chat")
+            }
+        }
+    }
+
+    fun createGroupConversation(
+        workspaceId: String,
+        name: String,
+        description: String?,
+        participantIds: List<String>,
+        onCreated: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.createGroupConversation(workspaceId, name, description, participantIds)
+            result.onSuccess { conv ->
+                onCreated(conv.effectiveId)
+            }.onFailure { err ->
+                onError(err.message ?: "Failed to create group")
+            }
+        }
+    }
 }

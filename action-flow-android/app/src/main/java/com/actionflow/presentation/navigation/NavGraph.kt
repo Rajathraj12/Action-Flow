@@ -1,7 +1,9 @@
 package com.actionflow.presentation.navigation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -10,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -19,6 +22,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import com.actionflow.presentation.components.ActionFlowBottomBar
 import com.actionflow.presentation.components.ActionFlowTopBar
+import com.actionflow.presentation.components.DynamicIslandTaskCapsule
 import com.actionflow.presentation.screens.chat.ChatListScreen
 import com.actionflow.presentation.screens.chat.ChatThreadScreen
 import com.actionflow.presentation.screens.dashboard.DashboardScreen
@@ -53,7 +57,17 @@ fun ActionFlowNavGraph(
     val activeWsId = workspaceState.activeWorkspace?.effectiveId ?: ""
     val activeWsName = workspaceState.activeWorkspace?.name?.ifEmpty { "Soul Business Solutions" } ?: "Soul Business Solutions"
     val totalUnreadMessages = chatState.conversations.sumOf { it.unread.coerceAtLeast(0) }
-    val totalPendingTasks = taskState.tasks.count { !it.isDone }
+    val activeWorkspaceTasks = taskState.tasks.filter { !it.isDone }
+    val totalPendingTasks = activeWorkspaceTasks.size
+
+    // Context-aware tasks for the global Dynamic Island (prioritize active chat's tasks when in a chat)
+    val currentConvId = navBackStackEntry?.arguments?.getString("conversationId")
+    val islandTasks = if (!currentConvId.isNullOrEmpty()) {
+        val convSpecific = activeWorkspaceTasks.filter { it.sourceConversationId == currentConvId }
+        if (convSpecific.isNotEmpty()) convSpecific else activeWorkspaceTasks
+    } else {
+        activeWorkspaceTasks
+    }
 
     val isTopLevelRoute = currentRoute in listOf(
         Screen.ChatList.route,
@@ -62,9 +76,10 @@ fun ActionFlowNavGraph(
         Screen.Settings.route,
     )
 
-    Scaffold(
-        modifier = modifier,
-        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             if (isTopLevelRoute) {
                 ActionFlowTopBar(
@@ -110,13 +125,13 @@ fun ActionFlowNavGraph(
                 ChatListScreen(
                     viewModel = chatViewModel,
                     workspaceId = activeWsId,
+                    workspaceMembers = workspaceState.members,
+                    currentUserId = authState.user?.uid,
                     onConversationClick = { convId ->
                         navController.navigate(Screen.ChatThread.createRoute(convId))
                     },
                     onNewChatClick = {
-                        if (activeWsId.isNotEmpty()) {
-                            chatViewModel.loadConversations(activeWsId)
-                        } else {
+                        if (workspaceState.members.isEmpty() && activeWsId.isNotEmpty()) {
                             workspaceViewModel.loadWorkspaces()
                         }
                     },
@@ -129,10 +144,23 @@ fun ActionFlowNavGraph(
                 arguments = listOf(navArgument("conversationId") { type = NavType.StringType }),
             ) { backStackEntry ->
                 val conversationId = backStackEntry.arguments?.getString("conversationId") ?: ""
+                val activeTasks = taskState.tasks.filter { !it.isDone }
+                val convTasks = activeTasks.filter { it.sourceConversationId == conversationId }
+                val ongoingTasksForChat = if (convTasks.isNotEmpty()) convTasks else activeTasks
+
                 ChatThreadScreen(
                     conversationId = conversationId,
                     workspaceId = activeWsId,
                     viewModel = chatViewModel,
+                    ongoingTasks = ongoingTasksForChat,
+                    onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
+                    onOpenAllTasksClick = {
+                        navController.navigate(Screen.Tasks.route) {
+                            popUpTo(Screen.ChatList.route) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                     onBackClick = { navController.popBackStack() },
                     onGroupInfoClick = { /* Group info bottom sheet */ },
                     onConvertTaskClick = { msg ->
@@ -162,6 +190,16 @@ fun ActionFlowNavGraph(
                 DashboardScreen(
                     viewModel = dashboardViewModel,
                     workspaceId = activeWsId,
+                    tasks = taskState.tasks,
+                    onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
+                    onNavigateToTasksTab = { tab ->
+                        taskViewModel.setTab(tab)
+                        navController.navigate(Screen.Tasks.route) {
+                            popUpTo(Screen.ChatList.route) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
                 )
             }
 
@@ -182,5 +220,22 @@ fun ActionFlowNavGraph(
                 )
             }
         }
+        }
+
+        // Persistent Dynamic Island centered behind the camera cutout across ALL screens
+        DynamicIslandTaskCapsule(
+            ongoingCount = islandTasks.size,
+            latestTaskTitle = islandTasks.firstOrNull()?.title.orEmpty(),
+            ongoingTasks = islandTasks,
+            onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
+            onClick = {
+                navController.navigate(Screen.Tasks.route) {
+                    popUpTo(Screen.ChatList.route) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            },
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }

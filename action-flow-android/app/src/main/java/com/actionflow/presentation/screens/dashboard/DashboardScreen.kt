@@ -5,11 +5,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,16 +22,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.actionflow.data.models.AiSuggestion
+import com.actionflow.data.models.Task
+import com.actionflow.presentation.components.ActionFlowAvatar
 import com.actionflow.presentation.components.PriorityBadge
+import com.actionflow.presentation.components.TaskCard
 import com.actionflow.presentation.viewmodels.DashboardViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel,
     workspaceId: String,
+    tasks: List<Task> = emptyList(),
+    onToggleTaskStatus: (Task) -> Unit = {},
+    onNavigateToTasksTab: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    var selectedKpiFilter by remember { mutableStateOf<String?>(null) } // "ALL", "IN_PROGRESS", "COMPLETED", "OVERDUE"
 
     LaunchedEffect(workspaceId) {
         viewModel.loadDashboard(workspaceId)
@@ -44,22 +54,52 @@ fun DashboardScreen(
     ) {
         // Section: Manager Overview Header
         item {
-            Column {
-                Text(
-                    text = "Manager Dashboard",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Real-time task velocity and AI action item extractions",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Manager Dashboard",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (uiState.isLiveConnected) Color(0xFF10B981)
+                                    else Color(0xFFF59E0B)
+                                )
+                        )
+                    }
+                    Text(
+                        text = if (uiState.isLiveConnected) "Live synced • Real-time KPIs & AI extractions"
+                        else "Connecting to live dashboard...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { viewModel.loadDashboard(workspaceId) }) {
+                    if (uiState.isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh Dashboard",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
         }
 
-        // Section: KPI Cards Grid
+        // Section: KPI Cards Grid (All 4 clickable to inspect & act on tasks)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -69,24 +109,28 @@ fun DashboardScreen(
                     title = "Total Tasks",
                     value = uiState.summary.effectiveTotal.toString(),
                     color = MaterialTheme.colorScheme.primary,
+                    onClick = { selectedKpiFilter = "ALL" },
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
                     title = "In Progress",
                     value = uiState.summary.effectiveInProgress.toString(),
                     color = Color(0xFF0284C7),
+                    onClick = { selectedKpiFilter = "IN_PROGRESS" },
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
                     title = "Completed",
                     value = uiState.summary.effectiveCompleted.toString(),
                     color = Color(0xFF10B981),
+                    onClick = { selectedKpiFilter = "COMPLETED" },
                     modifier = Modifier.weight(1f)
                 )
                 KpiCard(
                     title = "Overdue",
                     value = uiState.summary.effectiveOverdue.toString(),
                     color = Color(0xFFEF4444),
+                    onClick = { selectedKpiFilter = "OVERDUE" },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -114,13 +158,31 @@ fun DashboardScreen(
             }
         }
 
-        // AI Suggestions Cards
-        items(uiState.aiSuggestions, key = { it.id }) { suggestion ->
-            AiSuggestionCard(
-                suggestion = suggestion,
-                onApprove = { viewModel.approveSuggestion(suggestion, workspaceId) },
-                onDismiss = { viewModel.dismissSuggestion(suggestion) }
-            )
+        // AI Suggestions Cards or Empty State
+        if (uiState.aiSuggestions.isEmpty() && !uiState.isLoading) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp
+                ) {
+                    Text(
+                        text = "No pending AI task suggestions right now. New action items detected in chat will appear here live.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(uiState.aiSuggestions, key = { it.id }) { suggestion ->
+                AiSuggestionCard(
+                    suggestion = suggestion,
+                    onApprove = { viewModel.approveSuggestion(suggestion, workspaceId) },
+                    onDismiss = { viewModel.dismissSuggestion(suggestion) }
+                )
+            }
         }
 
         // Section: Velocity & Completion Rate
@@ -169,6 +231,171 @@ fun DashboardScreen(
                 }
             }
         }
+
+        // Section: Live Team Workload (from backend summary.assigneeWorkload)
+        if (uiState.summary.assigneeWorkload.isNotEmpty()) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 1.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Team Workload",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        uiState.summary.assigneeWorkload.forEach { item ->
+                            val name = item.assignee?.displayName?.ifBlank { "Member" } ?: "Member"
+                            val initials = item.assignee?.initials?.ifBlank { name.take(2).uppercase() } ?: "M"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ActionFlowAvatar(initials = initials, size = 30.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "${item.activeTasks} active",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF0284C7)
+                                    )
+                                    Text(
+                                        text = "${item.completedTasks} done",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF10B981)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Filtered Tasks Modal Bottom Sheet when any KPI card is tapped
+    selectedKpiFilter?.let { filterKey ->
+        val (sheetTitle, targetTab, filteredTasks) = when (filterKey) {
+            "IN_PROGRESS" -> Triple(
+                "In Progress Tasks",
+                "ALL",
+                tasks.filter { !it.isDone }
+            )
+            "COMPLETED" -> Triple(
+                "Completed Tasks",
+                "COMPLETED",
+                tasks.filter { it.isDone }
+            )
+            "OVERDUE" -> Triple(
+                "Overdue Tasks",
+                "OVERDUE",
+                tasks.filter { !it.isDone && it.isOverdue }
+            )
+            else -> Triple(
+                "All Tasks",
+                "ALL",
+                tasks
+            )
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedKpiFilter = null },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                        )
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$sheetTitle (${filteredTasks.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(
+                        onClick = {
+                            selectedKpiFilter = null
+                            onNavigateToTasksTab(targetTab)
+                        }
+                    ) {
+                        Text(
+                            text = "Open in Tasks",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (filteredTasks.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No tasks in this category.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                    ) {
+                        items(filteredTasks, key = { it.effectiveId }) { task ->
+                            TaskCard(
+                                task = task,
+                                onTaskClick = {
+                                    selectedKpiFilter = null
+                                    onNavigateToTasksTab(targetTab)
+                                },
+                                onStatusToggle = {
+                                    onToggleTaskStatus(task)
+                                    viewModel.loadDashboard(workspaceId)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -177,9 +404,11 @@ fun KpiCard(
     title: String,
     value: String,
     color: Color,
+    onClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
+        onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,

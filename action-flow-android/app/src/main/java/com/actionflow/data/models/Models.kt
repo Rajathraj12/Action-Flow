@@ -341,6 +341,13 @@ data class Task(
 }
 
 @Serializable
+data class AssigneeWorkloadItem(
+    val assignee: AuthUser? = null,
+    val activeTasks: Int = 0,
+    val completedTasks: Int = 0
+)
+
+@Serializable
 data class TaskSummary(
     val total: Int = 0,
     val totalTasks: Int = 0,
@@ -352,7 +359,8 @@ data class TaskSummary(
     val overdueTasks: Int = 0,
     val pending: Int = 0,
     val completionRate: Int = 0,
-    val velocity: Double = 0.0
+    val velocity: Double = 0.0,
+    val assigneeWorkload: List<AssigneeWorkloadItem> = emptyList()
 ) {
     val effectiveTotal: Int
         get() = if (total > 0) total else totalTasks

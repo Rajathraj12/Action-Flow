@@ -5,7 +5,10 @@ import com.actionflow.data.api.ActionFlowApiService
 import com.actionflow.data.api.CreateTaskRequest
 import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.api.SocketManager
+import com.actionflow.data.api.UpdateTaskAssigneeRequest
 import com.actionflow.data.api.UpdateTaskRequest
+import com.actionflow.data.api.UpdateTaskStatusRequest
+import com.actionflow.data.models.AiSuggestion
 import com.actionflow.data.models.AuthUser
 import com.actionflow.data.models.Task
 import com.actionflow.data.models.TaskSummary
@@ -29,6 +32,8 @@ class TaskRepository(
     private val _summary = MutableStateFlow<TaskSummary?>(null)
     val summary = _summary.asStateFlow()
 
+    private var lastWorkspaceId: String? = null
+
     init {
         // Subscribe to real-time task events from Socket.IO
         repositoryScope.launch {
@@ -37,6 +42,17 @@ class TaskRepository(
                     handleSocketTaskEvent(event, json)
                 } catch (e: Exception) {
                     Log.w(tag, "Error handling socket task event: ${e.message}", e)
+                }
+            }
+        }
+
+        // Automatically resync tasks whenever Socket.IO reconnects
+        repositoryScope.launch {
+            socketManager.connectionState.collect { status ->
+                if (status.equals("Connected", ignoreCase = true)) {
+                    lastWorkspaceId?.let { wsId ->
+                        fetchTasks(wsId)
+                    }
                 }
             }
         }
@@ -51,25 +67,57 @@ class TaskRepository(
             json
         }
 
-        val taskId = data.optString("id").ifEmpty { data.optString("_id") }
-        if (taskId.isEmpty()) return
+        val taskId = data.optString("id")
+            .ifEmpty { data.optString("_id") }
+            .ifEmpty { data.optString("taskId") }
+            .ifEmpty { json.optString("taskId") }
 
-        val incomingTask = parseTaskJson(data)
+        val eventWsId = data.optString("workspaceId")
+            .ifEmpty { json.optString("workspaceId") }
+            .ifEmpty { lastWorkspaceId ?: "" }
 
-        when (event) {
-            "task:created" -> {
-                val current = _tasks.value
-                if (current.none { it.effectiveId == incomingTask.effectiveId }) {
-                    _tasks.value = listOf(incomingTask) + current
+        if (taskId.isNotEmpty()) {
+            when (event) {
+                "task:created" -> {
+                    val incomingTask = parseTaskJson(data)
+                    val current = _tasks.value
+                    if (current.none { it.effectiveId == incomingTask.effectiveId }) {
+                        _tasks.value = listOf(incomingTask) + current
+                    }
+                }
+                "task:updated", "task:status_changed", "task:completed", "task:assigned" -> {
+                    val incomingTask = parseTaskJson(data)
+                    val current = _tasks.value
+                    val exists = current.any { it.effectiveId == taskId }
+                    if (exists) {
+                        _tasks.value = current.map { existing ->
+                            if (existing.effectiveId == taskId) {
+                                existing.copy(
+                                    title = incomingTask.title.ifBlank { existing.title },
+                                    description = incomingTask.description.ifBlank { existing.description },
+                                    status = data.optString("status").ifBlank { existing.status },
+                                    priority = data.optString("priority").ifBlank { existing.priority },
+                                    dueDate = incomingTask.dueDate ?: existing.dueDate,
+                                    isOverdue = if (data.has("isOverdue")) incomingTask.isOverdue else existing.isOverdue,
+                                    assignee = incomingTask.assignee ?: existing.assignee,
+                                    createdBy = incomingTask.createdBy ?: existing.createdBy
+                                )
+                            } else existing
+                        }
+                    } else if (incomingTask.title.isNotBlank()) {
+                        _tasks.value = listOf(incomingTask) + current
+                    }
+                }
+                "task:deleted" -> {
+                    _tasks.value = _tasks.value.filterNot { it.effectiveId == taskId }
                 }
             }
-            "task:updated", "task:status_changed", "task:completed", "task:assigned" -> {
-                _tasks.value = _tasks.value.map {
-                    if (it.effectiveId == incomingTask.effectiveId) incomingTask else it
-                }
-            }
-            "task:deleted" -> {
-                _tasks.value = _tasks.value.filterNot { it.effectiveId == taskId }
+        }
+
+        // Silent background resync so all populated fields (assignee, overdue, summary) stay 100% accurate
+        if (eventWsId.isNotEmpty() && (lastWorkspaceId == null || eventWsId == lastWorkspaceId)) {
+            repositoryScope.launch {
+                fetchTasks(eventWsId)
             }
         }
     }
@@ -129,6 +177,7 @@ class TaskRepository(
         assigneeId: String? = null,
         search: String? = null,
     ): Result<List<Task>> = runCatching {
+        lastWorkspaceId = workspaceId
         val res = apiService.getTasks(
             workspaceId = workspaceId,
             filter = filter,
@@ -176,31 +225,88 @@ class TaskRepository(
         priority: String? = null,
         dueDate: String? = null,
         assigneeId: String? = null,
-    ): Result<Task> = runCatching {
-        val res = apiService.updateTask(
-            workspaceId = workspaceId,
-            taskId = taskId,
-            body = UpdateTaskRequest(
-                title = title,
-                description = description,
-                status = status,
-                priority = priority,
-                dueDate = dueDate,
-                assigneeId = assigneeId,
-            ),
-        )
-        _tasks.value = _tasks.value.map { if (it.effectiveId == taskId) res.task else it }
-        res.task
+    ): Result<Task> {
+        val resolvedWsId = workspaceId.ifBlank { lastWorkspaceId ?: "" }
+        val previous = _tasks.value
+        // Optimistic instant UI update (0ms)
+        _tasks.value = previous.map { task ->
+            if (task.effectiveId == taskId) {
+                task.copy(
+                    title = title ?: task.title,
+                    description = description ?: task.description,
+                    status = status ?: task.status,
+                    priority = priority ?: task.priority,
+                    dueDate = dueDate ?: task.dueDate,
+                    assigneeId = assigneeId ?: task.assigneeId
+                )
+            } else task
+        }
+
+        return runCatching {
+            var latestTask: Task? = null
+
+            // 1. Update status via dedicated /status endpoint
+            if (!status.isNullOrBlank()) {
+                val statusRes = apiService.updateTaskStatus(
+                    workspaceId = resolvedWsId,
+                    taskId = taskId,
+                    body = UpdateTaskStatusRequest(status = status.uppercase()),
+                )
+                latestTask = statusRes.task
+            }
+
+            // 2. Update assignee via dedicated /assignee endpoint
+            if (!assigneeId.isNullOrBlank()) {
+                val assigneeRes = apiService.updateTaskAssignee(
+                    workspaceId = resolvedWsId,
+                    taskId = taskId,
+                    body = UpdateTaskAssigneeRequest(assigneeId = assigneeId),
+                )
+                latestTask = assigneeRes.task
+            }
+
+            // 3. Update task metadata fields if any were provided
+            if (title != null || description != null || priority != null || dueDate != null) {
+                val res = apiService.updateTask(
+                    workspaceId = resolvedWsId,
+                    taskId = taskId,
+                    body = UpdateTaskRequest(
+                        title = title,
+                        description = description,
+                        priority = priority,
+                        dueDate = dueDate,
+                    ),
+                )
+                latestTask = res.task
+            }
+
+            val finalTask = latestTask ?: _tasks.value.first { it.effectiveId == taskId }
+            _tasks.value = _tasks.value.map { if (it.effectiveId == taskId) finalTask else it }
+            finalTask
+        }.onFailure { err ->
+            Log.e(tag, "Failed to update task $taskId: ${err.message}", err)
+            _tasks.value = previous
+        }
     }
 
-    suspend fun deleteTask(workspaceId: String, taskId: String): Result<Unit> = runCatching {
-        apiService.deleteTask(workspaceId, taskId)
-        _tasks.value = _tasks.value.filterNot { it.effectiveId == taskId }
+    suspend fun deleteTask(workspaceId: String, taskId: String): Result<Unit> {
+        val previous = _tasks.value
+        _tasks.value = previous.filterNot { it.effectiveId == taskId }
+        return runCatching {
+            apiService.deleteTask(workspaceId, taskId)
+            Unit
+        }.onFailure {
+            _tasks.value = previous
+        }
     }
 
     suspend fun fetchTaskSummary(workspaceId: String): Result<TaskSummary> = runCatching {
         val res = apiService.getTaskSummary(workspaceId)
         _summary.value = res.summary
         res.summary
+    }
+
+    suspend fun fetchAiExtractions(workspaceId: String): Result<List<AiSuggestion>> = runCatching {
+        apiService.getAiExtractions(workspaceId).extractions
     }
 }
