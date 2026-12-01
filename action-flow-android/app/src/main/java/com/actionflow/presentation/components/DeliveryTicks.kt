@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -17,6 +19,22 @@ fun DeliveryTicks(
     modifier: Modifier = Modifier
 ) {
     when (status.lowercase()) {
+        "sending" -> {
+            Icon(
+                imageVector = Icons.Default.Schedule,
+                contentDescription = "Sending",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = modifier.size(13.dp)
+            )
+        }
+        "failed" -> {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = "Failed to send",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = modifier.size(14.dp)
+            )
+        }
         "read" -> {
             Icon(
                 imageVector = Icons.Default.DoneAll,

@@ -5,6 +5,7 @@ import android.util.Log
 import com.actionflow.data.api.ActionFlowApiService
 import com.actionflow.data.api.FcmTokenRequest
 import com.actionflow.data.api.NetworkClient
+import com.actionflow.data.local.LocalCacheStore
 import com.actionflow.data.models.AuthResponse
 import com.actionflow.data.models.AuthUser
 import com.google.firebase.auth.FirebaseAuth
@@ -238,6 +239,7 @@ class AuthRepository(
         _token.value = null
         _currentUser.value = null
         NetworkClient.currentUserId = null
+        LocalCacheStore.clearAll()
         NetworkClient.setAuthToken(null)
         NetworkClient.setActiveWorkspace(null)
     }

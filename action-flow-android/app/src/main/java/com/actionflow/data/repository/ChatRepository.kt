@@ -9,6 +9,7 @@ import com.actionflow.data.api.EditMessageRequest
 import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.api.SendMessageRequest
 import com.actionflow.data.api.SocketManager
+import com.actionflow.data.local.LocalCacheStore
 import com.actionflow.data.models.Conversation
 import com.actionflow.data.models.Message
 import com.actionflow.data.models.MessageSender
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class ChatRepository(
     private val apiService: ActionFlowApiService = NetworkClient.apiService,
@@ -39,6 +42,40 @@ class ChatRepository(
 
     private var activeConversationId: String? = null
     private var lastWorkspaceId: String? = null
+
+    // Level 1: Fast In-Memory Cache keyed by workspaceId / conversationId
+    private val conversationsCache = ConcurrentHashMap<String, List<Conversation>>()
+    private val messagesCache = ConcurrentHashMap<String, List<Message>>()
+
+    private fun cacheMessages(conversationId: String, list: List<Message>) {
+        if (conversationId.isBlank()) return
+        messagesCache[conversationId] = list
+        if (activeConversationId == conversationId) {
+            _messages.value = list
+        }
+        repositoryScope.launch {
+            LocalCacheStore.saveMessages(conversationId, list)
+        }
+    }
+
+    private fun cacheConversations(workspaceId: String?, list: List<Conversation>) {
+        _conversations.value = list
+        if (!workspaceId.isNullOrBlank()) {
+            conversationsCache[workspaceId] = list
+            repositoryScope.launch {
+                LocalCacheStore.saveConversations(workspaceId, list)
+            }
+        }
+    }
+
+    fun getCachedMessages(conversationId: String): List<Message> {
+        messagesCache[conversationId]?.let { return it }
+        val disk = LocalCacheStore.getMessages(conversationId)
+        if (disk.isNotEmpty()) {
+            messagesCache[conversationId] = disk
+        }
+        return disk
+    }
 
     init {
         // Subscribe to real-time message events from Socket.IO
@@ -129,8 +166,11 @@ class ChatRepository(
 
             val fromType = if (isMine) "me" else if (rawFrom.isNotEmpty()) rawFrom else "them"
 
+            val incomingLocalKey = data.optString("localKey")
+
             val incomingMessage = Message(
                 id = msgId.ifEmpty { "msg-${System.currentTimeMillis()}" },
+                localKey = incomingLocalKey.ifEmpty { null },
                 from = fromType,
                 text = text,
                 time = time,
@@ -143,34 +183,55 @@ class ChatRepository(
                     (convId.isEmpty() || convId == activeConversationId)
 
             if (isActiveConv) {
+                val targetConvId = convId.ifEmpty { activeConversationId ?: "" }
                 val currentList = _messages.value
                 val existingIndex = currentList.indexOfFirst { msg ->
-                    msg.effectiveId == incomingMessage.effectiveId || (msgId.isNotEmpty() && msg.id == msgId)
+                    msg.effectiveId == incomingMessage.effectiveId ||
+                        (msgId.isNotEmpty() && msg.id == msgId) ||
+                        (incomingLocalKey.isNotEmpty() && msg.localKey == incomingLocalKey) ||
+                        (isMine && msg.status == "sending" && msg.effectiveText == text)
                 }
-                if (existingIndex >= 0) {
-                    val updated = currentList.toMutableList()
-                    updated[existingIndex] = incomingMessage
-                    _messages.value = updated
+                val newList = if (existingIndex >= 0) {
+                    val existing = currentList[existingIndex]
+                    currentList.toMutableList().apply {
+                        this[existingIndex] = incomingMessage.copy(
+                            localKey = incomingMessage.localKey ?: existing.localKey
+                        )
+                    }
                 } else {
-                    _messages.value = currentList + incomingMessage
+                    currentList + incomingMessage
                 }
-            } else if (!isMine) {
-                // Show native notification banner for incoming message from colleague
-                NetworkClient.applicationContext?.let { ctx ->
-                    NotificationHelper.showNotification(
-                        context = ctx,
-                        title = "New message from ${senderName.ifEmpty { "Colleague" }}",
-                        body = text.ifEmpty { "Sent a message" },
-                        destinationType = "conversation",
-                        destinationId = convId
-                    )
+                if (targetConvId.isNotEmpty()) {
+                    cacheMessages(targetConvId, newList)
+                } else {
+                    _messages.value = newList
+                }
+            } else {
+                // Keep inactive conversation cache updated in background too
+                if (convId.isNotEmpty()) {
+                    val cached = messagesCache[convId]
+                    if (cached != null && cached.none { it.effectiveId == incomingMessage.effectiveId }) {
+                        cacheMessages(convId, cached + incomingMessage)
+                    }
+                }
+                if (!isMine) {
+                    // Show native notification banner for incoming message from colleague
+                    NetworkClient.applicationContext?.let { ctx ->
+                        NotificationHelper.showNotification(
+                            context = ctx,
+                            title = "New message from ${senderName.ifEmpty { "Colleague" }}",
+                            body = text.ifEmpty { "Sent a message" },
+                            destinationType = "conversation",
+                            destinationId = convId
+                        )
+                    }
                 }
             }
 
             if (convId.isNotEmpty()) {
                 val found = _conversations.value.any { it.effectiveId == convId }
                 if (found) {
-                    _conversations.value = _conversations.value.map { conv ->
+                    val updatedConvs = _conversations.value.map { conv ->
                         if (conv.effectiveId == convId) {
                             conv.copy(
                                 lastMessageText = text,
@@ -180,6 +241,7 @@ class ChatRepository(
                             )
                         } else conv
                     }
+                    cacheConversations(lastWorkspaceId, updatedConvs)
                 } else {
                     lastWorkspaceId?.let { wsId ->
                         repositoryScope.launch { fetchConversations(wsId) }
@@ -188,13 +250,17 @@ class ChatRepository(
             }
         } else if (event == "message:updated") {
             val text = data.optString("text").ifEmpty { data.optString("content") }
-            _messages.value = _messages.value.map {
+            val updated = _messages.value.map {
                 if (it.effectiveId == msgId) it.copy(text = text, isEdited = true) else it
             }
+            val targetConvId = convId.ifEmpty { activeConversationId ?: "" }
+            if (targetConvId.isNotEmpty()) cacheMessages(targetConvId, updated) else _messages.value = updated
         } else if (event == "message:deleted") {
-            _messages.value = _messages.value.map {
+            val updated = _messages.value.map {
                 if (it.effectiveId == msgId) it.copy(isDeletedForEveryone = true, text = "🚫 This message was deleted") else it
             }
+            val targetConvId = convId.ifEmpty { activeConversationId ?: "" }
+            if (targetConvId.isNotEmpty()) cacheMessages(targetConvId, updated) else _messages.value = updated
         }
     }
 
@@ -234,79 +300,189 @@ class ChatRepository(
     fun setActiveConversation(conversationId: String?, workspaceId: String? = null) {
         activeConversationId?.let { socketManager.leaveConversation(it) }
         activeConversationId = conversationId
-        conversationId?.let {
-            socketManager.joinConversation(it, workspaceId)
-            socketManager.markConversationRead(it, workspaceId)
+        if (conversationId != null) {
+            // Immediately display cached messages (Level 1 RAM or Level 2 SQLite) in 0ms
+            _messages.value = getCachedMessages(conversationId)
+            socketManager.joinConversation(conversationId, workspaceId)
+            socketManager.markConversationRead(conversationId, workspaceId)
         }
     }
 
-    suspend fun fetchConversations(workspaceId: String): Result<List<Conversation>> = runCatching {
+    suspend fun fetchConversations(workspaceId: String): Result<List<Conversation>> {
         lastWorkspaceId = workspaceId
-        val requestUrl = "${NetworkClient.currentBaseUrl}api/workspaces/$workspaceId/conversations"
-        Log.d(tag, "[REST API] Requesting GET $requestUrl (workspaceId=$workspaceId)")
-        _lastHttpStatus.value = "Fetching from $requestUrl..."
-        val res = apiService.getConversations(workspaceId)
-        val statusMsg = "200 OK (Received ${res.conversations.size} convs)"
-        _lastHttpStatus.value = statusMsg
-        Log.d(tag, "[REST API] Success: $statusMsg")
-        _conversations.value = res.conversations
-        res.conversations
-    }.onFailure { err ->
-        val errMsg = err.message ?: "Network error"
-        _lastHttpStatus.value = "Error: $errMsg"
-        Log.e(tag, "[REST API Error] Failed GET conversations for workspace $workspaceId: $errMsg", err)
-    }
 
-    suspend fun fetchMessages(conversationId: String): Result<List<Message>> = runCatching {
-        val requestUrl = "${NetworkClient.currentBaseUrl}api/conversations/$conversationId/messages"
-        Log.d(tag, "[REST API] Requesting GET $requestUrl (conversationId=$conversationId)")
-        val res = apiService.getMessages(conversationId)
-        val currentUserId = NetworkClient.currentUserId
-        val processed = res.messages.map { msg ->
-            val isMine = currentUserId != null && (
-                msg.sender?.id == currentUserId ||
-                (msg.sender?.id?.isNotEmpty() == true && msg.sender.id == currentUserId)
-            )
-            msg.copy(from = if (isMine || msg.from == "me") "me" else "them")
+        // Serve cached conversations immediately (Stale-While-Revalidate)
+        val cached = conversationsCache[workspaceId] ?: LocalCacheStore.getConversations(workspaceId).also {
+            if (it.isNotEmpty()) conversationsCache[workspaceId] = it
         }
-        Log.d(tag, "[REST API] Success: Received ${processed.size} messages for conversation $conversationId")
-        _messages.value = processed
-        processed
-    }.onFailure { err ->
-        Log.e(tag, "[REST API Error] Failed GET messages for conv $conversationId: ${err.message}", err)
+        if (cached.isNotEmpty() && _conversations.value.isEmpty()) {
+            _conversations.value = cached
+        }
+
+        return runCatching {
+            val requestUrl = "${NetworkClient.currentBaseUrl}api/workspaces/$workspaceId/conversations"
+            Log.d(tag, "[REST API] Requesting GET $requestUrl (workspaceId=$workspaceId)")
+            _lastHttpStatus.value = "Fetching from $requestUrl..."
+            val res = apiService.getConversations(workspaceId)
+            val statusMsg = "200 OK (Received ${res.conversations.size} convs)"
+            _lastHttpStatus.value = statusMsg
+            Log.d(tag, "[REST API] Success: $statusMsg")
+            cacheConversations(workspaceId, res.conversations)
+            res.conversations
+        }.onFailure { err ->
+            val errMsg = err.message ?: "Network error"
+            _lastHttpStatus.value = "Error: $errMsg"
+            Log.e(tag, "[REST API Error] Failed GET conversations for workspace $workspaceId: $errMsg", err)
+        }
     }
 
-    suspend fun sendMessage(conversationId: String, text: String): Result<Message> = runCatching {
-        Log.d(tag, "[REST API] Sending message in conv $conversationId")
-        val res = apiService.sendMessage(conversationId, SendMessageRequest(text = text))
-        val rawMsg = res.message
-        val currentUserId = NetworkClient.currentUserId
-        val isMine = currentUserId != null && (rawMsg.sender?.id == currentUserId)
-        val sentMessage = rawMsg.copy(from = if (isMine || rawMsg.from == "me") "me" else "them")
+    suspend fun fetchMessages(conversationId: String): Result<List<Message>> {
+        // Hydrate from Level 1 RAM / Level 2 SQLite immediately if not yet displayed
+        val cached = getCachedMessages(conversationId)
+        if (cached.isNotEmpty() && activeConversationId == conversationId && _messages.value.isEmpty()) {
+            _messages.value = cached
+        }
 
-        val currentList = _messages.value
-        val existingIndex = currentList.indexOfFirst { msg -> msg.effectiveId == sentMessage.effectiveId }
-        if (existingIndex >= 0) {
-            val updated = currentList.toMutableList()
-            updated[existingIndex] = sentMessage
-            _messages.value = updated
+        return runCatching {
+            val requestUrl = "${NetworkClient.currentBaseUrl}api/conversations/$conversationId/messages"
+            Log.d(tag, "[REST API] Requesting GET $requestUrl (conversationId=$conversationId)")
+            val res = apiService.getMessages(conversationId)
+            val currentUserId = NetworkClient.currentUserId
+            val processed = res.messages.map { msg ->
+                val isMine = currentUserId != null && (
+                    msg.sender?.id == currentUserId ||
+                    (msg.sender?.id?.isNotEmpty() == true && msg.sender.id == currentUserId)
+                )
+                msg.copy(from = if (isMine || msg.from == "me") "me" else "them")
+            }
+
+            // Preserve any in-flight optimistic ("sending") or "failed" messages during background refresh
+            val pendingLocal = (messagesCache[conversationId] ?: _messages.value).filter { local ->
+                (local.status.equals("sending", ignoreCase = true) || local.status.equals("failed", ignoreCase = true)) &&
+                    processed.none { srv ->
+                        (local.localKey != null && srv.localKey == local.localKey) ||
+                            (srv.from == "me" && srv.effectiveText == local.effectiveText)
+                    }
+            }
+            val merged = processed + pendingLocal
+
+            Log.d(tag, "[REST API] Success: Received ${processed.size} messages for conversation $conversationId")
+            cacheMessages(conversationId, merged)
+            merged
+        }.onFailure { err ->
+            Log.e(tag, "[REST API Error] Failed GET messages for conv $conversationId: ${err.message}", err)
+        }
+    }
+
+    suspend fun sendMessage(
+        conversationId: String,
+        text: String,
+        existingLocalKey: String? = null
+    ): Result<Message> {
+        val localKey = existingLocalKey ?: UUID.randomUUID().toString()
+        val nowIso = Instant.now().toString()
+        val optimisticMessage = Message(
+            id = "local-$localKey",
+            localKey = localKey,
+            from = "me",
+            text = text,
+            createdAt = nowIso,
+            status = "sending"
+        )
+
+        // 1. Optimistically update UI immediately (0ms perceived latency)
+        val beforeList = messagesCache[conversationId] ?: _messages.value
+        val existingIdx = beforeList.indexOfFirst { it.localKey == localKey || it.effectiveId == "local-$localKey" }
+        val optimisticList = if (existingIdx >= 0) {
+            beforeList.toMutableList().apply { this[existingIdx] = optimisticMessage }
         } else {
-            _messages.value = currentList + sentMessage
+            beforeList + optimisticMessage
+        }
+        messagesCache[conversationId] = optimisticList
+        if (activeConversationId == conversationId) {
+            _messages.value = optimisticList
         }
 
-        val sentTimestamp = sentMessage.createdAt.ifEmpty { Instant.now().toString() }
-        _conversations.value = _conversations.value.map { conv ->
+        val optimisticConvs = _conversations.value.map { conv ->
             if (conv.effectiveId == conversationId) {
                 conv.copy(
-                    lastMessageText = sentMessage.effectiveText,
-                    lastMessageTime = sentTimestamp,
-                    lastMessageAt = sentTimestamp
+                    lastMessageText = text,
+                    lastMessageTime = nowIso,
+                    lastMessageAt = nowIso
                 )
             } else conv
         }
-        sentMessage
-    }.onFailure { err ->
-        Log.e(tag, "[REST API Error] Failed to send message in conv $conversationId: ${err.message}", err)
+        cacheConversations(lastWorkspaceId, optimisticConvs)
+
+        // 2. Send POST request in the background and reconcile with server response
+        return runCatching {
+            Log.d(tag, "[REST API] Sending message in conv $conversationId (localKey=$localKey)")
+            val res = apiService.sendMessage(
+                conversationId,
+                SendMessageRequest(text = text, localKey = localKey)
+            )
+            val rawMsg = res.message
+            val currentUserId = NetworkClient.currentUserId
+            val isMine = currentUserId != null && (rawMsg.sender?.id == currentUserId)
+            val sentMessage = rawMsg.copy(
+                from = if (isMine || rawMsg.from == "me") "me" else "them",
+                localKey = rawMsg.localKey?.ifEmpty { null } ?: localKey,
+                status = rawMsg.status.ifBlank { "sent" }
+            )
+
+            val currentList = messagesCache[conversationId] ?: _messages.value
+            val serverIdIdx = currentList.indexOfFirst { it.effectiveId == sentMessage.effectiveId }
+            val localKeyIdx = currentList.indexOfFirst { it.localKey == localKey }
+
+            val updatedList = currentList.toMutableList()
+            when {
+                serverIdIdx >= 0 -> {
+                    updatedList[serverIdIdx] = sentMessage
+                    if (localKeyIdx >= 0 && localKeyIdx != serverIdIdx) {
+                        updatedList.removeAt(localKeyIdx)
+                    }
+                }
+                localKeyIdx >= 0 -> {
+                    updatedList[localKeyIdx] = sentMessage
+                }
+                else -> {
+                    updatedList.add(sentMessage)
+                }
+            }
+            cacheMessages(conversationId, updatedList)
+
+            val sentTimestamp = sentMessage.createdAt.ifEmpty { nowIso }
+            val updatedConvs = _conversations.value.map { conv ->
+                if (conv.effectiveId == conversationId) {
+                    conv.copy(
+                        lastMessageText = sentMessage.effectiveText,
+                        lastMessageTime = sentTimestamp,
+                        lastMessageAt = sentTimestamp
+                    )
+                } else conv
+            }
+            cacheConversations(lastWorkspaceId, updatedConvs)
+            sentMessage
+        }.onFailure { err ->
+            Log.e(tag, "[REST API Error] Failed to send message in conv $conversationId: ${err.message}", err)
+            // Mark optimistic message as failed so user can tap to retry
+            val failedList = (messagesCache[conversationId] ?: _messages.value).map { msg ->
+                if (msg.localKey == localKey || msg.effectiveId == "local-$localKey") {
+                    msg.copy(status = "failed")
+                } else msg
+            }
+            cacheMessages(conversationId, failedList)
+        }
+    }
+
+    suspend fun retryMessage(conversationId: String, failedMessage: Message): Result<Message> {
+        val retryKey = failedMessage.localKey?.ifEmpty { null }
+            ?: failedMessage.effectiveId.removePrefix("local-").ifEmpty { UUID.randomUUID().toString() }
+        return sendMessage(
+            conversationId = conversationId,
+            text = failedMessage.effectiveText,
+            existingLocalKey = retryKey
+        )
     }
 
     suspend fun editMessage(conversationId: String, messageId: String, newText: String): Result<Message> = runCatching {

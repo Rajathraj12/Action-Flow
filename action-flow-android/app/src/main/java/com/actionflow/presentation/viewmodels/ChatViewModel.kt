@@ -122,19 +122,22 @@ class ChatViewModel(
 
     fun closeConversation() {
         repository.setActiveConversation(null)
-        _uiState.value = _uiState.value.copy(activeConversation = null, messages = emptyList())
+        _uiState.value = _uiState.value.copy(activeConversation = null)
     }
 
     fun loadMessages(conversationId: String) {
         if (conversationId.isBlank()) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            val hasCached = repository.getCachedMessages(conversationId).isNotEmpty()
+            if (!hasCached) {
+                _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            }
             val result = repository.fetchMessages(conversationId)
             result.onFailure { err ->
                 Log.e(tag, "loadMessages failed for conv $conversationId: ${err.message}", err)
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = err.message ?: "Failed to load messages"
+                    error = if (hasCached) null else (err.message ?: "Failed to load messages")
                 )
             }.onSuccess {
                 _uiState.value = _uiState.value.copy(isLoading = false, error = null)
@@ -146,9 +149,14 @@ class ChatViewModel(
         val convId = _uiState.value.activeConversation?.effectiveId ?: return
         if (text.isBlank()) return
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isSending = true)
             repository.sendMessage(convId, text.trim())
-            _uiState.value = _uiState.value.copy(isSending = false)
+        }
+    }
+
+    fun retryMessage(message: Message) {
+        val convId = _uiState.value.activeConversation?.effectiveId ?: return
+        viewModelScope.launch {
+            repository.retryMessage(convId, message)
         }
     }
 

@@ -40,6 +40,7 @@ class SocketManager {
 
             val options = IO.Options().apply {
                 transports = arrayOf("websocket", "polling")
+                upgrade = true
                 reconnection = true
                 reconnectionAttempts = 20
                 reconnectionDelay = 1000

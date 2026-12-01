@@ -77,6 +77,7 @@ fun ChatThreadScreen(
     var showEmojiQuickRow by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
+    var hasScrolledInitially by remember(conversationId) { mutableStateOf(false) }
 
     DisposableEffect(conversationId, workspaceId) {
         viewModel.selectConversation(conversationId, workspaceId)
@@ -85,9 +86,15 @@ fun ChatThreadScreen(
         }
     }
 
-    LaunchedEffect(uiState.messages.size) {
+    LaunchedEffect(conversationId, uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(uiState.messages.size - 1)
+            val lastIndex = uiState.messages.size - 1
+            if (!hasScrolledInitially) {
+                listState.scrollToItem(lastIndex)
+                hasScrolledInitially = true
+            } else {
+                listState.animateScrollToItem(lastIndex)
+            }
         }
     }
 
@@ -207,9 +214,15 @@ fun ChatThreadScreen(
                         )
                         .padding(vertical = 8.dp),
                 ) {
-                    itemsIndexed(uiState.messages, key = { _, msg -> msg.effectiveId }) { index, msg ->
-                        val dateLabel = msg.effectiveDateHeader
-                        val prevDateLabel = if (index > 0) uiState.messages[index - 1].effectiveDateHeader else ""
+                    itemsIndexed(
+                        uiState.messages,
+                        key = { _, msg -> msg.localKey?.ifEmpty { null } ?: msg.effectiveId },
+                    ) { index, msg ->
+                        val dateLabel = remember(msg.createdAt) { msg.effectiveDateHeader }
+                        val prevCreatedAt = if (index > 0) uiState.messages[index - 1].createdAt else ""
+                        val prevDateLabel = remember(prevCreatedAt) {
+                            if (prevCreatedAt.isNotEmpty()) uiState.messages[index - 1].effectiveDateHeader else ""
+                        }
                         if (dateLabel.isNotEmpty() && dateLabel != prevDateLabel) {
                             ChatDateDivider(label = dateLabel)
                         }
@@ -218,6 +231,7 @@ fun ChatThreadScreen(
                             isMine = msg.from == "me",
                             onLongClick = { selectedMessageForOptions = msg },
                             onAiTaskReviewClick = { onConvertTaskClick(msg) },
+                            onRetryClick = { viewModel.retryMessage(msg) },
                         )
                     }
                 }

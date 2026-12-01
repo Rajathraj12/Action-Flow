@@ -1,6 +1,7 @@
 package com.actionflow.presentation.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,8 +41,10 @@ fun MessageBubble(
     isMine: Boolean,
     onLongClick: () -> Unit,
     onAiTaskReviewClick: (() -> Unit)? = null,
+    onRetryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val isFailed = isMine && message.status.equals("failed", ignoreCase = true)
     val bubbleColor = if (isMine) {
         ActionFlowTheme.customColors.bubbleOut
     } else {
@@ -58,7 +64,23 @@ fun MessageBubble(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isFailed && onRetryClick != null) {
+            IconButton(
+                onClick = onRetryClick,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Retry sending",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+
         Surface(
             shape = bubbleShape,
             color = bubbleColor,
@@ -67,7 +89,7 @@ fun MessageBubble(
                 .widthIn(max = 310.dp)
                 .clip(bubbleShape)
                 .combinedClickable(
-                    onClick = {},
+                    onClick = { if (isFailed) onRetryClick?.invoke() },
                     onLongClick = onLongClick,
                 ),
         ) {
@@ -130,7 +152,15 @@ fun MessageBubble(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (message.isEdited) {
+                    if (isFailed) {
+                        Text(
+                            text = "Failed • Retry",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.clickable { onRetryClick?.invoke() },
+                        )
+                    } else if (message.isEdited) {
                         Text(
                             text = "edited",
                             fontSize = 10.sp,
@@ -138,8 +168,11 @@ fun MessageBubble(
                         )
                     }
 
+                    val formattedTime = remember(message.createdAt, message.time) {
+                        message.effectiveTime
+                    }
                     Text(
-                        text = message.effectiveTime,
+                        text = formattedTime,
                         fontSize = 10.sp,
                         color = textColor.copy(alpha = 0.65f),
                     )

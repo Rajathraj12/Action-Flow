@@ -2,6 +2,7 @@ package com.actionflow.data.repository
 
 import com.actionflow.data.api.ActionFlowApiService
 import com.actionflow.data.api.NetworkClient
+import com.actionflow.data.local.LocalCacheStore
 import com.actionflow.data.models.Workspace
 import com.actionflow.data.models.WorkspaceMember
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,10 +22,25 @@ class WorkspaceRepository(
 
     private var selectedWorkspaceId: String? = null
 
+    init {
+        // Hydrate cached workspaces & active workspace immediately (0ms) to eliminate startup waterfall
+        val cachedWorkspaces = LocalCacheStore.getWorkspaces()
+        if (cachedWorkspaces.isNotEmpty()) {
+            _workspaces.value = cachedWorkspaces
+        }
+        val cachedActive = LocalCacheStore.getActiveWorkspace()
+        if (cachedActive != null && cachedActive.effectiveId.isNotEmpty()) {
+            selectedWorkspaceId = cachedActive.effectiveId
+            _activeWorkspace.value = cachedActive
+            NetworkClient.setActiveWorkspace(cachedActive.effectiveId)
+        }
+    }
+
     suspend fun fetchWorkspaces(): Result<List<Workspace>> = runCatching {
         val res = apiService.getWorkspaces()
         val list = res.workspaces
         _workspaces.value = list
+        LocalCacheStore.saveWorkspaces(list)
 
         if (list.isNotEmpty()) {
             val savedId = selectedWorkspaceId
@@ -36,6 +52,7 @@ class WorkspaceRepository(
         } else {
             _activeWorkspace.value = null
             NetworkClient.setActiveWorkspace(null)
+            LocalCacheStore.saveActiveWorkspace(null)
         }
         list
     }
@@ -44,6 +61,7 @@ class WorkspaceRepository(
         selectedWorkspaceId = workspace.effectiveId
         _activeWorkspace.value = workspace
         NetworkClient.setActiveWorkspace(workspace.effectiveId)
+        LocalCacheStore.saveActiveWorkspace(workspace)
     }
 
     suspend fun createWorkspace(name: String): Result<Workspace> = runCatching {
