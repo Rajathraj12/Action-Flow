@@ -226,6 +226,7 @@ fun ActionFlowNavGraph(
         DynamicIslandTaskCapsule(
             ongoingCount = islandTasks.size,
             latestTaskTitle = islandTasks.firstOrNull()?.title.orEmpty(),
+            workspaceName = activeWsName,
             ongoingTasks = islandTasks,
             onToggleTaskStatus = { task -> taskViewModel.toggleTaskStatus(task) },
             onClick = {

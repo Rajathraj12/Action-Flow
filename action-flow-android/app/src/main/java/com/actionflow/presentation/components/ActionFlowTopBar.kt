@@ -98,7 +98,7 @@ fun ActionFlowTopBar(
                 }
             }
 
-            // Actions: Search & Notifications
+            // Actions: Global Search
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -109,28 +109,6 @@ fun ActionFlowTopBar(
                         contentDescription = "Global Search",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Box {
-                    IconButton(onClick = onNotificationsClick) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = "Notifications",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (unreadNotificationCount > 0) {
-                        Badge(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 6.dp, end = 6.dp),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                        ) {
-                            Text(
-                                text = if (unreadNotificationCount > 99) "99+" else unreadNotificationCount.toString(),
-                                fontSize = 9.sp,
-                            )
-                        }
-                    }
                 }
             }
         }

@@ -2,7 +2,9 @@ package com.actionflow
 
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
+import kotlin.math.abs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.compose.rememberNavController
 import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.repository.NotificationRepository
+import com.actionflow.presentation.components.DynamicIslandController
 import com.actionflow.presentation.navigation.ActionFlowNavGraph
 import com.actionflow.presentation.navigation.Screen
 import com.actionflow.presentation.screens.auth.AuthBottomSheet
@@ -39,6 +42,34 @@ class MainActivity : ComponentActivity() {
     private val taskViewModel: TaskViewModel by viewModels()
     private val dashboardViewModel: DashboardViewModel by viewModels()
     private var notificationRepository: NotificationRepository? = null
+    private var islandDownX = 0f
+    private var islandDownY = 0f
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val density = resources.displayMetrics.density
+        val screenWidth = resources.displayMetrics.widthPixels.toFloat()
+        val centerHalfBand = 120f * density
+        val maxIslandY = 72f * density
+        val isInIslandBand = abs(ev.x - screenWidth / 2f) <= centerHalfBand && ev.y <= maxIslandY
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                islandDownX = ev.x
+                islandDownY = ev.y
+            }
+            MotionEvent.ACTION_UP -> {
+                val moved = abs(ev.x - islandDownX) + abs(ev.y - islandDownY)
+                if (isInIslandBand && moved < 24f * density &&
+                    DynamicIslandController.hasActiveTasks &&
+                    !DynamicIslandController.isExpanded.value
+                ) {
+                    DynamicIslandController.open()
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,8 +91,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val systemDark = isSystemInDarkTheme()
-            var isDarkTheme by remember { mutableStateOf(systemDark) }
+            var isDarkTheme by remember { mutableStateOf(true) }
 
             val authState by authViewModel.uiState.collectAsState()
             val workspaceState by workspaceViewModel.uiState.collectAsState()

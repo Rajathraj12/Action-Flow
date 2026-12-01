@@ -12,6 +12,8 @@ import com.actionflow.data.models.AiSuggestion
 import com.actionflow.data.models.AuthUser
 import com.actionflow.data.models.Task
 import com.actionflow.data.models.TaskSummary
+import com.actionflow.services.NotificationHelper
+import com.actionflow.services.TaskDeadlineReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +79,7 @@ class TaskRepository(
             .ifEmpty { lastWorkspaceId ?: "" }
 
         if (taskId.isNotEmpty()) {
+            val meId = NetworkClient.currentUserId
             when (event) {
                 "task:created" -> {
                     val incomingTask = parseTaskJson(data)
@@ -84,6 +87,8 @@ class TaskRepository(
                     if (current.none { it.effectiveId == incomingTask.effectiveId }) {
                         _tasks.value = listOf(incomingTask) + current
                     }
+                    notifyIfAssignedToMe(incomingTask, meId)
+                    syncDeadlineReminders(_tasks.value)
                 }
                 "task:updated", "task:status_changed", "task:completed", "task:assigned" -> {
                     val incomingTask = parseTaskJson(data)
@@ -107,9 +112,16 @@ class TaskRepository(
                     } else if (incomingTask.title.isNotBlank()) {
                         _tasks.value = listOf(incomingTask) + current
                     }
+                    if (event == "task:assigned") {
+                        notifyIfAssignedToMe(incomingTask, meId)
+                    }
+                    syncDeadlineReminders(_tasks.value)
                 }
                 "task:deleted" -> {
                     _tasks.value = _tasks.value.filterNot { it.effectiveId == taskId }
+                    NetworkClient.applicationContext?.let { ctx ->
+                        TaskDeadlineReminderScheduler.cancelRemindersForTask(ctx, taskId)
+                    }
                 }
             }
         }
@@ -120,6 +132,49 @@ class TaskRepository(
                 fetchTasks(eventWsId)
             }
         }
+    }
+
+    private fun notifyIfAssignedToMe(task: Task, meId: String?) {
+        val ctx = NetworkClient.applicationContext ?: return
+        if (meId.isNullOrBlank()) return
+
+        val assignedToMe = task.assignee?.uid == meId || task.assigneeId == meId
+        val createdByMe = task.createdBy?.uid == meId || task.creator?.uid == meId || task.creatorId == meId
+        if (!assignedToMe || createdByMe || task.isDone) return
+
+        val creatorName = task.createdBy?.displayName?.ifBlank { null }
+            ?: task.creator?.displayName?.ifBlank { null }
+        val notifTitle = if (creatorName != null) {
+            "$creatorName assigned you a task"
+        } else {
+            "New Task Scheduled for You"
+        }
+        val dueFormatted = TaskDeadlineReminderScheduler.formatDueDateIst(task.dueDate)
+        val notifBody = buildString {
+            append(task.title.ifBlank { "You have a new task" })
+            append(" • ")
+            append(task.priority.uppercase())
+            if (dueFormatted.isNotEmpty()) {
+                append(" • Due ")
+                append(dueFormatted)
+            }
+        }
+        NotificationHelper.showNotification(
+            context = ctx,
+            title = notifTitle,
+            body = notifBody,
+            destinationType = "task",
+            destinationId = task.effectiveId,
+        )
+    }
+
+    private fun syncDeadlineReminders(tasks: List<Task>) {
+        val ctx = NetworkClient.applicationContext ?: return
+        TaskDeadlineReminderScheduler.syncRemindersForTasks(
+            context = ctx,
+            tasks = tasks,
+            currentUserId = NetworkClient.currentUserId,
+        )
     }
 
     private fun parseUserJson(jsonObj: JSONObject?): AuthUser? {
@@ -187,6 +242,7 @@ class TaskRepository(
             search = search,
         )
         _tasks.value = res.tasks
+        syncDeadlineReminders(res.tasks)
         res.tasks
     }
 
@@ -282,6 +338,7 @@ class TaskRepository(
 
             val finalTask = latestTask ?: _tasks.value.first { it.effectiveId == taskId }
             _tasks.value = _tasks.value.map { if (it.effectiveId == taskId) finalTask else it }
+            syncDeadlineReminders(_tasks.value)
             finalTask
         }.onFailure { err ->
             Log.e(tag, "Failed to update task $taskId: ${err.message}", err)
@@ -294,6 +351,9 @@ class TaskRepository(
         _tasks.value = previous.filterNot { it.effectiveId == taskId }
         return runCatching {
             apiService.deleteTask(workspaceId, taskId)
+            NetworkClient.applicationContext?.let { ctx ->
+                TaskDeadlineReminderScheduler.cancelRemindersForTask(ctx, taskId)
+            }
             Unit
         }.onFailure {
             _tasks.value = previous
