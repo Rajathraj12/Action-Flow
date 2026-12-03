@@ -1,7 +1,8 @@
 package com.actionflow.presentation.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Mood
+import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +27,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageInputBar(
     text: String,
@@ -32,6 +35,7 @@ fun MessageInputBar(
     onSend: () -> Unit,
     onEmojiToggle: () -> Unit,
     onAttach: () -> Unit,
+    onScheduleClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -106,6 +110,21 @@ fun MessageInputBar(
                     )
                 }
 
+                if (onScheduleClick != null) {
+                    IconButton(
+                        onClick = onScheduleClick,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ScheduleSend,
+                            contentDescription = "Schedule Message",
+                            tint = if (text.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+
                 IconButton(
                     onClick = onAttach,
                     modifier = Modifier.size(36.dp)
@@ -120,7 +139,7 @@ fun MessageInputBar(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // Send Button
+            // Send Button (Tap to send now, Long-press to schedule)
             Box(
                 modifier = Modifier
                     .size(44.dp)
@@ -129,7 +148,11 @@ fun MessageInputBar(
                         if (text.isNotBlank()) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
                     )
-                    .clickable(enabled = text.isNotBlank()) { onSend() },
+                    .combinedClickable(
+                        enabled = text.isNotBlank(),
+                        onClick = { onSend() },
+                        onLongClick = { onScheduleClick?.invoke() }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

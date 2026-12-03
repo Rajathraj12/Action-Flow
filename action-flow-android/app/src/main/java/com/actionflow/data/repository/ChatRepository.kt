@@ -16,6 +16,7 @@ import com.actionflow.data.models.Conversation
 import com.actionflow.data.models.Message
 import com.actionflow.data.models.MessageSender
 import com.actionflow.services.NotificationHelper
+import com.actionflow.services.ScheduledMessageScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,6 +112,33 @@ class ChatRepository(
                     handleSocketConversationUpdate(json)
                 } catch (e: Exception) {
                     Log.w(tag, "Error handling socket conversation event: ${e.message}", e)
+                }
+            }
+        }
+
+        // Immediately reflect scheduled messages in the live chat & conversation list upon delivery
+        repositoryScope.launch {
+            ScheduledMessageScheduler.deliveredMessages.collect { (convId, deliveredMsg) ->
+                try {
+                    val existing = messagesCache[convId]
+                        ?: if (activeConversationId == convId) _messages.value else getCachedMessages(convId)
+                    if (existing.none { it.effectiveId == deliveredMsg.effectiveId || (deliveredMsg.localKey != null && it.localKey == deliveredMsg.localKey) }) {
+                        cacheMessages(convId, existing + deliveredMsg)
+                    }
+                    val updatedConvs = _conversations.value.map { conv ->
+                        if (conv.effectiveId == convId) {
+                            conv.copy(
+                                lastMessageText = deliveredMsg.effectiveText,
+                                lastMessageTime = deliveredMsg.createdAt.ifEmpty { Instant.now().toString() },
+                                lastMessageAt = deliveredMsg.createdAt.ifEmpty { Instant.now().toString() }
+                            )
+                        } else conv
+                    }
+                    if (updatedConvs != _conversations.value) {
+                        cacheConversations(lastWorkspaceId, updatedConvs)
+                    }
+                } catch (e: Exception) {
+                    Log.w(tag, "Error syncing delivered scheduled message: ${e.message}", e)
                 }
             }
         }

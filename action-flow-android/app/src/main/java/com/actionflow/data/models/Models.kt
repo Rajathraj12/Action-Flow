@@ -438,3 +438,13 @@ data class GlobalSearchResponse(
     val total: Int = 0,
     val results: SearchResults = SearchResults()
 )
+
+@Serializable
+data class ScheduledMessage(
+    val id: String = "",
+    val conversationId: String = "",
+    val conversationName: String = "",
+    val text: String = "",
+    val scheduledAtMillis: Long = 0L,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)

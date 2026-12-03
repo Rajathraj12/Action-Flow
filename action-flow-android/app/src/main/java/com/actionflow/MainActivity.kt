@@ -33,6 +33,7 @@ import com.actionflow.presentation.viewmodels.DashboardViewModel
 import com.actionflow.presentation.viewmodels.TaskViewModel
 import com.actionflow.presentation.viewmodels.WorkspaceViewModel
 import com.actionflow.services.NotificationHelper
+import com.actionflow.services.ScheduledMessageScheduler
 
 class MainActivity : ComponentActivity() {
 
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         NetworkClient.applicationContext = applicationContext
         NotificationHelper.createNotificationChannel(applicationContext)
+        ScheduledMessageScheduler.initialize(applicationContext)
         notificationRepository = NotificationRepository()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -121,5 +123,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ScheduledMessageScheduler.checkDueNow(applicationContext)
     }
 }

@@ -1,6 +1,9 @@
 package com.actionflow.presentation.screens.chat
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,12 +30,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -48,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -69,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,9 +88,18 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.actionflow.data.api.NetworkClient
 import com.actionflow.data.models.Message
+import com.actionflow.data.models.ScheduledMessage
 import com.actionflow.data.models.Task
 import com.actionflow.data.models.WorkspaceMember
 import com.actionflow.data.models.formatIsoTime
+import com.actionflow.services.ScheduledMessageScheduler
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import com.actionflow.presentation.components.ActionFlowAvatar
 import com.actionflow.presentation.components.DynamicIslandTaskCapsule
 import com.actionflow.presentation.components.MessageBubble
@@ -119,6 +138,7 @@ fun ChatThreadScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val conv = uiState.activeConversation
+    val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -130,6 +150,13 @@ fun ChatThreadScreen(
     var messageForDelete by remember { mutableStateOf<Message?>(null) }
     var showOngoingTasksSheet by remember { mutableStateOf(false) }
     var showEmojiQuickRow by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var showScheduledQueueSheet by remember { mutableStateOf(false) }
+
+    val allScheduled by ScheduledMessageScheduler.scheduledMessages.collectAsState()
+    val convScheduledMessages = remember(allScheduled, conversationId) {
+        allScheduled.filter { it.conversationId == conversationId }
+    }
 
     val listState = rememberLazyListState()
     var hasScrolledInitially by remember(conversationId) { mutableStateOf(false) }
@@ -500,6 +527,47 @@ fun ChatThreadScreen(
                     }
                 }
 
+                // Pending Scheduled Messages Banner (for this conversation)
+                if (convScheduledMessages.isNotEmpty()) {
+                    val nextMsg = convScheduledMessages.first()
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showScheduledQueueSheet = true },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ScheduleSend,
+                                contentDescription = "Scheduled messages",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "${convScheduledMessages.size} scheduled • Next: ${ScheduledMessageScheduler.formatShortDateTime(nextMsg.scheduledAtMillis)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "View scheduled",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
                 MessageInputBar(
                     text = draftText,
                     onTextChange = { draftText = it },
@@ -518,6 +586,13 @@ fun ChatThreadScreen(
                     },
                     onEmojiToggle = { showEmojiQuickRow = !showEmojiQuickRow },
                     onAttach = {},
+                    onScheduleClick = {
+                        if (editingMessage != null) {
+                            scope.launch { snackbarHostState.showSnackbar("Finish or cancel editing first to schedule a message") }
+                        } else {
+                            showScheduleDialog = true
+                        }
+                    },
                 )
             }
         },
@@ -951,6 +1026,51 @@ fun ChatThreadScreen(
             }
         }
     }
+
+    // Schedule Message Date & Time Picker Dialog
+    if (showScheduleDialog) {
+        ScheduleMessageDialog(
+            initialText = draftText,
+            conversationName = conv?.effectiveName ?: "Chat",
+            onDismiss = { showScheduleDialog = false },
+            onSchedule = { messageText, triggerAtMillis ->
+                val item = ScheduledMessageScheduler.scheduleMessage(
+                    context = context,
+                    conversationId = conversationId,
+                    conversationName = conv?.effectiveName ?: "Chat",
+                    text = messageText,
+                    scheduledAtMillis = triggerAtMillis,
+                )
+                draftText = ""
+                showScheduleDialog = false
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Scheduled for ${ScheduledMessageScheduler.formatShortDateTime(item.scheduledAtMillis)}"
+                    )
+                }
+            },
+        )
+    }
+
+    // Pending Scheduled Messages Queue Sheet
+    if (showScheduledQueueSheet) {
+        ScheduledMessagesQueueSheet(
+            messages = convScheduledMessages,
+            onDismiss = { showScheduledQueueSheet = false },
+            onSendNow = { msg ->
+                ScheduledMessageScheduler.sendNow(context, msg.id)
+                scope.launch { snackbarHostState.showSnackbar("Sending scheduled message now...") }
+            },
+            onCancel = { msg ->
+                ScheduledMessageScheduler.cancelScheduledMessage(context, msg.id)
+                scope.launch { snackbarHostState.showSnackbar("Scheduled message cancelled") }
+            },
+            onScheduleNew = {
+                showScheduledQueueSheet = false
+                showScheduleDialog = true
+            },
+        )
+    }
 }
 
 @Composable
@@ -1027,6 +1147,379 @@ private fun ChatDateDivider(label: String) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ScheduleMessageDialog(
+    initialText: String,
+    conversationName: String,
+    onDismiss: () -> Unit,
+    onSchedule: (text: String, triggerAtMillis: Long) -> Unit,
+) {
+    val context = LocalContext.current
+    val deviceZone = remember { ZoneId.systemDefault() }
+    val dateFmt = remember { DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH) }
+    val timeFmt = remember { DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH) }
+
+    val defaultZdt = remember {
+        ZonedDateTime.now(deviceZone).plusMinutes(2).withSecond(0).withNano(0)
+    }
+
+    var messageText by remember { mutableStateOf(initialText) }
+    var selectedDate by remember { mutableStateOf(defaultZdt.toLocalDate()) }
+    var selectedTime by remember { mutableStateOf(defaultZdt.toLocalTime()) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val scheduledZdt = remember(selectedDate, selectedTime) {
+        ZonedDateTime.of(selectedDate, selectedTime, deviceZone)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.ScheduleSend,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text("Schedule Message", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        text = "To $conversationName",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = messageText,
+                    onValueChange = {
+                        messageText = it
+                        validationError = null
+                    },
+                    label = { Text("Message") },
+                    placeholder = { Text("Type message to schedule...") },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+
+                // Quick Presets
+                Text(
+                    text = "Quick Schedule",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val now = ZonedDateTime.now(deviceZone).withSecond(0).withNano(0)
+                    listOf(
+                        "+15 min" to now.plusMinutes(15),
+                        "+1 hour" to now.plusHours(1),
+                        "Tmrw 9 AM" to ZonedDateTime.of(now.toLocalDate().plusDays(1), LocalTime.of(9, 0), deviceZone),
+                    ).forEach { (label, zdt) ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                .clickable {
+                                    selectedDate = zdt.toLocalDate()
+                                    selectedTime = zdt.toLocalTime()
+                                    validationError = null
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                // Custom Date & Time Pickers
+                Text(
+                    text = "Pick Date & Time (IST)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Date Picker Button
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable {
+                                val dialog = DatePickerDialog(
+                                    context,
+                                    { _, year, month, dayOfMonth ->
+                                        selectedDate = LocalDate.of(year, month + 1, dayOfMonth)
+                                        validationError = null
+                                    },
+                                    selectedDate.year,
+                                    selectedDate.monthValue - 1,
+                                    selectedDate.dayOfMonth,
+                                )
+                                dialog.datePicker.minDate = System.currentTimeMillis() - 1000L
+                                dialog.show()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarToday,
+                            contentDescription = "Pick Date",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = selectedDate.format(dateFmt),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+
+                    // Time Picker Button
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable {
+                                TimePickerDialog(
+                                    context,
+                                    { _, hourOfDay, minute ->
+                                        selectedTime = LocalTime.of(hourOfDay, minute)
+                                        validationError = null
+                                    },
+                                    selectedTime.hour,
+                                    selectedTime.minute,
+                                    false,
+                                ).show()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = "Pick Time",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = selectedTime.format(timeFmt),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                validationError?.let { err ->
+                    Text(
+                        text = err,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = messageText.trim()
+                    if (trimmed.isEmpty()) {
+                        validationError = "Please enter a message to schedule."
+                        return@Button
+                    }
+                    val targetMillis = scheduledZdt.toInstant().toEpochMilli()
+                    if (targetMillis <= System.currentTimeMillis() + 5_000L) {
+                        validationError = "Please pick a date and time in the future."
+                        return@Button
+                    }
+                    onSchedule(trimmed, targetMillis)
+                },
+            ) {
+                Text("Schedule", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduledMessagesQueueSheet(
+    messages: List<ScheduledMessage>,
+    onDismiss: () -> Unit,
+    onSendNow: (ScheduledMessage) -> Unit,
+    onCancel: (ScheduledMessage) -> Unit,
+    onScheduleNew: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                    )
+                ),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.ScheduleSend,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Scheduled Messages (${messages.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                TextButton(onClick = onScheduleNew) {
+                    Text("+ New", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (messages.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "No scheduled messages for this chat.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                ) {
+                    items(messages, key = { it.id }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Schedule,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = ScheduledMessageScheduler.formatFullDateTime(item.scheduledAtMillis),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        IconButton(
+                                            onClick = { onSendNow(item) },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                                contentDescription = "Send Now",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onCancel(item) },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Delete,
+                                                contentDescription = "Cancel Scheduled",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = item.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

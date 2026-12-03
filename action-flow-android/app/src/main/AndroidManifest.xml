@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
     <application
         android:allowBackup="true"
@@ -37,6 +39,10 @@
 
         <receiver
             android:name=".services.TaskDeadlineReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".services.ScheduledMessageReceiver"
             android:exported="false" />
     </application>
 
