@@ -435,8 +435,8 @@ export async function fastAutoDetectTask(
     let deadlineText: string | null = null;
     let deadlineDate: string | null = null;
 
-    const timeMatch = textSnippet.match(/\b(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i);
-    const extractedTime = timeMatch ? timeMatch[1].toUpperCase() : null;
+    const timeMatch = textSnippet.match(/\b(?:at\s+)?(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm))\b/i);
+    const extractedTime = timeMatch ? timeMatch[1].toUpperCase().replace(".", ":") : null;
 
 function formatToLocalDateString(dateObj: Date): string {
   const offset = dateObj.getTimezoneOffset();

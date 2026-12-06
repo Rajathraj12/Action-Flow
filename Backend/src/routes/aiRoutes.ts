@@ -437,8 +437,8 @@ async function handleGetExtractions(req: AuthenticatedRequest, res: Response): P
       };
 
       // Extract explicit time mention if present (e.g. "11 AM", "at 4:30 pm")
-      const timeMatch = m.text.match(/\b(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i);
-      const extractedTime = timeMatch ? timeMatch[1].toUpperCase() : null;
+      const timeMatch = m.text.match(/\b(?:at\s+)?(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm))\b/i);
+      const extractedTime = timeMatch ? timeMatch[1].toUpperCase().replace(".", ":") : null;
 
       // Check if text has explicit relative deadline that was missed or defaulted to ASAP
       const relDeadlineMatch = m.text.match(

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { deadlineToIso } from "@/lib/deadline";
 import {
   Dialog,
   DialogContent,
@@ -207,7 +208,7 @@ export function AiTaskReviewModal({
         description: `Auto-extracted from message: "${detectionData.sourceMessage.text}"`,
         assigneeId: t.assigneeId || undefined,
         priority: t.priority,
-        dueDate: t.dueDate ? new Date(t.dueDate).toISOString() : undefined,
+        dueDate: t.dueDate ? deadlineToIso(t.dueDate, t.originalDeadlineText) : undefined,
         sourceMessageId: detectionData.sourceMessage.id,
         sourceConversationId: detectionData.sourceMessage.conversationId,
       });

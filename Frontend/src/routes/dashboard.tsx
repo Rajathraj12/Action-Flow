@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { deadlineToIso } from "@/lib/deadline";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -305,7 +306,7 @@ function DashboardPage() {
           description: `Auto-extracted from chat: "${target.context}"`,
           assigneeId: target.assigneeId,
           priority: (target.priority as any) || "MEDIUM",
-          dueDate: target.deadlineDate || undefined,
+          dueDate: deadlineToIso(target.deadlineDate, target.deadline),
           sourceMessageId: target.messageId,
           sourceConversationId: target.conversationId,
         });
@@ -366,7 +367,7 @@ function DashboardPage() {
           description: `Auto-extracted from chat: "${updated.context}"`,
           assigneeId: updated.assigneeId,
           priority: (updated.priority as any) || "MEDIUM",
-          dueDate: updated.deadlineDate || undefined,
+          dueDate: deadlineToIso(updated.deadlineDate, updated.deadline),
           sourceMessageId: updated.messageId,
           sourceConversationId: updated.conversationId,
         });

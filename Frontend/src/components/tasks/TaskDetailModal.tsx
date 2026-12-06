@@ -467,10 +467,19 @@ export function TaskDetailModal({
 
                 {canReassign ? (
                   <select
-                    value={currentTask.assignee?.id || ""}
-                    onChange={(e) => handleReassign(e.target.value)}
+                    // Only preselect someone who is actually in the list; otherwise the browser would
+                    // silently display the first option (e.g. Ankit) as if the task were reassigned.
+                    value={
+                      colleagues.some((u) => u._id === currentTask.assignee?.id)
+                        ? currentTask.assignee!.id
+                        : ""
+                    }
+                    onChange={(e) => e.target.value && handleReassign(e.target.value)}
                     className="w-full h-9 px-2.5 text-xs bg-muted/40 border border-border/80 rounded-xl outline-none focus:border-primary/50 text-foreground cursor-pointer font-medium"
                   >
+                    <option value="" disabled>
+                      Select assignee
+                    </option>
                     {colleagues.map((u) => (
                       <option key={u._id} value={u._id}>
                         {u.displayName} ({u.email})
