@@ -102,6 +102,10 @@ export async function sendMessageService(params: SendMessageParams): Promise<For
     throw new Error("You are no longer an active participant of this conversation");
   }
 
+  if (conversation.systemType) {
+    throw new Error("This is an automated chat — you can't send messages here");
+  }
+
   const isGroup = conversation.type === "GROUP" || conversation.type === "group";
   let initialStatus: "sent" | "delivered" | "read" = "sent";
   let deliveredAt: Date | undefined = undefined;

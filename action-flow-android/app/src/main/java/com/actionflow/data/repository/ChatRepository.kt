@@ -14,6 +14,7 @@ import com.actionflow.data.local.LocalCacheStore
 import com.actionflow.data.models.AiTaskDetection
 import com.actionflow.data.models.Conversation
 import com.actionflow.data.models.Message
+import com.actionflow.data.models.MessageReminder
 import com.actionflow.data.models.MessageSender
 import com.actionflow.services.NotificationHelper
 import com.actionflow.services.ScheduledMessageScheduler
@@ -209,7 +210,19 @@ class ChatRepository(
 
             val fromType = if (isMine) "me" else if (rawFrom.isNotEmpty()) rawFrom else "them"
 
+<<<<<<< HEAD
             val incomingLocalKey = data.optString("localKey")
+=======
+            // Task Reminders messages carry a deadline so the bubble can render a live countdown
+            val reminderObj = data.optJSONObject("reminder")
+            val reminder = reminderObj?.let {
+                MessageReminder(
+                    kind = it.optString("kind"),
+                    taskId = it.optString("taskId"),
+                    dueDate = if (it.isNull("dueDate")) null else it.optString("dueDate").ifEmpty { null }
+                )
+            }
+>>>>>>> bb2bd86 (feat(reminders): Task Reminders chat, deadline notifications, and per-user custom reminders)
 
             val incomingMessage = Message(
                 id = msgId.ifEmpty { "msg-${System.currentTimeMillis()}" },
@@ -219,7 +232,8 @@ class ChatRepository(
                 time = time,
                 createdAt = createdAt,
                 status = status,
-                sender = sender
+                sender = sender,
+                reminder = reminder
             )
 
             val isActiveConv = activeConversationId != null &&

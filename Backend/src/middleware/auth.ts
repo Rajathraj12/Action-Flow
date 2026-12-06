@@ -4,6 +4,7 @@ import { User, IUser } from "../models/User.js";
 import { Workspace } from "../models/Workspace.js";
 import { WorkspaceMember } from "../models/WorkspaceMember.js";
 import { ConversationMembership } from "../models/ConversationMembership.js";
+import { ensureReminderConversation } from "../services/taskReminderService.js";
 
 export interface AuthenticatedRequest extends Request {
   user?: IUser;
@@ -88,6 +89,10 @@ export async function requireAuth(
           status: "ACTIVE",
           joinedAt: new Date(),
         });
+        // Default "Task Reminders" chat for new accounts (non-blocking)
+        ensureReminderConversation(user._id, sbsWorkspace._id).catch((err) =>
+          console.error("[Auth] Failed to create Task Reminders chat:", err)
+        );
       } else if (designatedRole && existingMembership.role !== designatedRole) {
         existingMembership.role = designatedRole;
         existingMembership.status = "ACTIVE";

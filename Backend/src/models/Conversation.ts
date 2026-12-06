@@ -12,6 +12,8 @@ export interface IConversation extends Document {
   createdBy?: Types.ObjectId;
   admins?: Types.ObjectId[];
   dmKey?: string;
+  /** Set for automated system chats (e.g. "TASK_REMINDERS"); undefined for normal chats. */
+  systemType?: "TASK_REMINDERS";
   lastMessage?: Types.ObjectId;
   lastMessageId?: Types.ObjectId;
   lastMessageText?: string;
@@ -77,6 +79,11 @@ const ConversationSchema = new Schema<IConversation>(
       type: String,
       unique: true,
       sparse: true,
+      index: true,
+    },
+    systemType: {
+      type: String,
+      enum: ["TASK_REMINDERS"],
       index: true,
     },
     lastMessage: {

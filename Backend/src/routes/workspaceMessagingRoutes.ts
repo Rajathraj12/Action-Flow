@@ -9,6 +9,7 @@ import { WorkspaceMember } from "../models/WorkspaceMember.js";
 import { User, IUser } from "../models/User.js";
 import { sendMessageService, markConversationReadService } from "../services/messageService.js";
 import { isUserOnline, getIO, evictUserFromRoom } from "../socket/socketHandler.js";
+import { ensureReminderConversation } from "../services/taskReminderService.js";
 
 const router = Router();
 
@@ -91,6 +92,11 @@ router.get(
     try {
       const workspaceId = req.workspace!._id;
       const currentUserId = req.user!._id;
+
+      // Every user gets a default "Task Reminders" system chat (idempotent; never blocks the list)
+      await ensureReminderConversation(currentUserId, workspaceId).catch((err) =>
+        console.error("[WorkspaceMessaging] Failed to ensure Task Reminders chat:", err)
+      );
 
       // 1. Find active memberships for this user in this workspace
       const memberships = await ConversationMembership.find({
@@ -196,11 +202,18 @@ router.get(
 
           const otherUserIdStr = otherUser ? otherUser._id.toString() : "";
           const online = isUserOnline(otherUserIdStr) || (otherUser ? !!otherUser.online : false);
-          const role = otherUserIdStr ? roleMap.get(otherUserIdStr) || "MEMBER" : "MEMBER";
+          const isSystemChat = !!(conv as any).systemType;
+          const role = isSystemChat
+            ? "System"
+            : otherUserIdStr
+              ? roleMap.get(otherUserIdStr) || "MEMBER"
+              : "MEMBER";
 
           return {
             id: convId,
             workspaceId: workspaceId.toString(),
+            isSystem: isSystemChat,
+            systemType: (conv as any).systemType || undefined,
             type: "DIRECT" as const,
             name: otherUser ? otherUser.displayName : "Direct Conversation",
             role,
@@ -1367,7 +1380,7 @@ router.get(
           m.text
         );
 
-        if ((!aiDetection || !aiDetection.isTaskCandidate) && !m.isDeletedForEveryone && isTaskLike) {
+        if ((!aiDetection || !aiDetection.isTaskCandidate) && !m.isDeletedForEveryone && !(m as any).reminder && isTaskLike) {
           aiDetection = {
             isTaskCandidate: true,
             category: "looks_like_task",
@@ -1395,6 +1408,7 @@ router.get(
           deliveredAt: m.deliveredAt,
           readAt: m.readAt,
           aiTaskDetection: aiDetection,
+          reminder: (m as any).reminder || undefined,
           sender: {
             id: m.sender._id.toString(),
             displayName: m.sender.displayName,

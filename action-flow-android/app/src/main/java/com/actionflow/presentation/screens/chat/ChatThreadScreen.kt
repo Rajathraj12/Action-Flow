@@ -568,32 +568,43 @@ fun ChatThreadScreen(
                     }
                 }
 
-                MessageInputBar(
-                    text = draftText,
-                    onTextChange = { draftText = it },
-                    onSend = {
-                        val trimmed = draftText.trim()
-                        if (trimmed.isNotEmpty()) {
-                            val currentEdit = editingMessage
-                            if (currentEdit != null) {
-                                viewModel.editMessage(currentEdit.effectiveId, trimmed)
-                                editingMessage = null
-                            } else {
-                                viewModel.sendMessage(trimmed)
+                if (conv?.isSystem == true) {
+                    Text(
+                        text = "Automated chat — task assignments and deadline reminders appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                    )
+                } else {
+                    MessageInputBar(
+                        text = draftText,
+                        onTextChange = { draftText = it },
+                        onSend = {
+                            val trimmed = draftText.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val currentEdit = editingMessage
+                                if (currentEdit != null) {
+                                    viewModel.editMessage(currentEdit.effectiveId, trimmed)
+                                    editingMessage = null
+                                } else {
+                                    viewModel.sendMessage(trimmed)
+                                }
+                                draftText = ""
                             }
-                            draftText = ""
-                        }
-                    },
-                    onEmojiToggle = { showEmojiQuickRow = !showEmojiQuickRow },
-                    onAttach = {},
-                    onScheduleClick = {
-                        if (editingMessage != null) {
-                            scope.launch { snackbarHostState.showSnackbar("Finish or cancel editing first to schedule a message") }
-                        } else {
-                            showScheduleDialog = true
-                        }
-                    },
-                )
+                        },
+                        onEmojiToggle = { showEmojiQuickRow = !showEmojiQuickRow },
+                        onAttach = {},
+                        onScheduleClick = {
+                            if (editingMessage != null) {
+                                scope.launch { snackbarHostState.showSnackbar("Finish or cancel editing first to schedule a message") }
+                            } else {
+                                showScheduleDialog = true
+                            }
+                        },
+                    )
+                }
             }
         },
     ) { paddingValues ->

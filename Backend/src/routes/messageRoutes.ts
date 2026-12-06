@@ -64,6 +64,11 @@ router.post("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res:
       return;
     }
 
+    if (conversation.systemType) {
+      res.status(403).json({ error: "This is an automated chat — you can't send messages here" });
+      return;
+    }
+
     const recipientId = conversation.participants.find(
       (p) => p.toString() !== currentUserId?.toString()
     );

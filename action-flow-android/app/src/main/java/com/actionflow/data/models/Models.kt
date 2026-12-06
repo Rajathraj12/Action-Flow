@@ -122,7 +122,9 @@ data class Conversation(
     val myGroupRole: String? = null,
     val participantCount: Int = 0,
     val participants: List<Participant> = emptyList(),
-    val otherUser: OtherUser? = null
+    val otherUser: OtherUser? = null,
+    // True for automated system chats such as "Task Reminders" (read-only)
+    val isSystem: Boolean = false
 ) {
     val effectiveId: String
         get() = if (id.isNotEmpty()) id else (mongoId ?: "")
@@ -266,6 +268,14 @@ data class AiTaskDetection(
     val tasks: List<AiExtractedTask> = emptyList()
 )
 
+/** Present on automated "Task Reminders" messages; [dueDate] (ISO-8601) drives a live countdown. */
+@Serializable
+data class MessageReminder(
+    val kind: String = "",
+    val taskId: String = "",
+    val dueDate: String? = null
+)
+
 @Serializable
 data class Message(
     val id: String = "",
@@ -284,7 +294,8 @@ data class Message(
     val deliveredAt: String? = null,
     val readAt: String? = null,
     val sender: MessageSender? = null,
-    val aiTaskDetection: AiTaskDetection? = null
+    val aiTaskDetection: AiTaskDetection? = null,
+    val reminder: MessageReminder? = null
 ) {
     val effectiveId: String
         get() = if (id.isNotEmpty()) id else (mongoId ?: "")

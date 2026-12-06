@@ -22,7 +22,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+<<<<<<< HEAD
 import androidx.compose.runtime.remember
+=======
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import java.time.Instant
+>>>>>>> bb2bd86 (feat(reminders): Task Reminders chat, deadline notifications, and per-user custom reminders)
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,8 +169,17 @@ fun MessageBubble(
                     )
                 }
 
+                // Live deadline countdown for Task Reminders messages
+                val reminderDue = message.reminder?.dueDate
+                if (!reminderDue.isNullOrEmpty() && message.reminder?.kind != "COMPLETED" &&
+                    !message.isDeletedForEveryone && !message.isDeleted
+                ) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    ReminderCountdownChip(dueDateIso = reminderDue)
+                }
+
                 // AI Task Detection Badge (if AI detected action item in message)
-                if (message.aiTaskDetection?.isTaskCandidate == true && (!message.isDeletedForEveryone) && (!message.isDeleted)) {
+                if (message.reminder == null && message.aiTaskDetection?.isTaskCandidate == true && (!message.isDeletedForEveryone) && (!message.isDeleted)) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Surface(
                         shape = MaterialTheme.shapes.extraSmall,
@@ -228,5 +247,53 @@ fun MessageBubble(
                 }
             }
         }
+    }
+}
+
+/** Ticks every second until the deadline, then shows how long the task is overdue. */
+@Composable
+private fun ReminderCountdownChip(dueDateIso: String) {
+    val dueMs = remember(dueDateIso) {
+        try { Instant.parse(dueDateIso).toEpochMilli() } catch (_: Exception) { null }
+    } ?: return
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(dueMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            if (nowMs >= dueMs) break
+            delay(1000)
+        }
+    }
+
+    val leftMs = dueMs - nowMs
+    val overdue = leftMs <= 0
+    val total = kotlin.math.abs(leftMs) / 1000
+    val d = total / 86400
+    val h = (total % 86400) / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    val clock = when {
+        d > 0 -> "${d}d %02dh %02dm %02ds".format(h, m, s)
+        h > 0 -> "${h}h %02dm %02ds".format(m, s)
+        else -> "%02dm %02ds".format(m, s)
+    }
+    val color = when {
+        overdue -> MaterialTheme.colorScheme.error
+        leftMs < 3_600_000L -> androidx.compose.ui.graphics.Color(0xFFD97706)
+        else -> MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = color.copy(alpha = 0.15f),
+    ) {
+        Text(
+            text = if (overdue) "Overdue by $clock" else "$clock left",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }

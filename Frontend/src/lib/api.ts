@@ -76,6 +76,9 @@ export interface BackendUser {
 export interface BackendConversation {
   id: string;
   workspaceId?: string;
+  /** True for automated system chats such as "Task Reminders" (read-only). */
+  isSystem?: boolean;
+  systemType?: "TASK_REMINDERS";
   type?: "DIRECT" | "GROUP";
   name: string;
   description?: string;
@@ -112,6 +115,17 @@ export interface BackendConversation {
   } | null;
 }
 
+export interface TaskReminderItem {
+  id: string;
+  taskId: string;
+  minutesBefore: number | null;
+  remindAt: string;
+  isDefault: boolean;
+  sent: boolean;
+  sentAt: string | null;
+  dueDate: string | null;
+}
+
 export interface BackendMessage {
   id: string;
   localKey?: string;
@@ -125,6 +139,12 @@ export interface BackendMessage {
   isDeletedForEveryone?: boolean;
   deliveredAt?: string;
   readAt?: string;
+  /** Present on automated Task Reminders messages; `dueDate` drives the live countdown. */
+  reminder?: {
+    kind: "ASSIGNED" | "REMINDER" | "DEADLINE" | "UPDATED" | "COMPLETED";
+    taskId: string;
+    dueDate?: string | null;
+  };
   aiTaskDetection?: {
     isTaskCandidate: boolean;
     category: string;
@@ -518,6 +538,25 @@ export const api = {
         method: "PATCH",
         body: JSON.stringify({ assigneeId }),
       }
+    ),
+  // Personal deadline reminders (delivered to the "Task Reminders" chat)
+  getTaskReminders: (workspaceId: string, taskId: string) =>
+    request<{ reminders: TaskReminderItem[]; dueDate: string | null }>(
+      `/api/workspaces/${workspaceId}/tasks/${taskId}/reminders`
+    ),
+  createTaskReminder: (
+    workspaceId: string,
+    taskId: string,
+    body: { minutesBefore?: number; remindAt?: string }
+  ) =>
+    request<{ reminder: TaskReminderItem }>(`/api/workspaces/${workspaceId}/tasks/${taskId}/reminders`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteTaskReminder: (workspaceId: string, taskId: string, reminderId: string) =>
+    request<{ success: boolean }>(
+      `/api/workspaces/${workspaceId}/tasks/${taskId}/reminders/${reminderId}`,
+      { method: "DELETE" }
     ),
   deleteTask: (workspaceId: string, taskId: string) =>
     request<{ message: string }>(`/api/workspaces/${workspaceId}/tasks/${taskId}`, {

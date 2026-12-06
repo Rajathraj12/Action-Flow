@@ -15,12 +15,14 @@ import messageRoutes from "./routes/messageRoutes.js";
 import workspaceRoutes from "./routes/workspaceRoutes.js";
 import workspaceMessagingRoutes from "./routes/workspaceMessagingRoutes.js";
 import workspaceTaskRoutes from "./routes/workspaceTaskRoutes.js";
+import taskReminderRoutes from "./routes/taskReminderRoutes.js";
 import notificationRoutes from "./routes/notificationRoutes.js";
 import searchRoutes from "./routes/searchRoutes.js";
 import aiRoutes from "./routes/aiRoutes.js";
 import downloadRoutes from "./routes/downloadRoutes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { startReminderScheduler } from "./services/reminderScheduler.js";
+import { startTaskReminderTicker } from "./services/taskReminderService.js";
 import { seedDemoTeam } from "./services/seedDemoTeam.js";
 
 const app = express();
@@ -52,6 +54,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/workspaces", workspaceRoutes);
 app.use("/api/workspaces", workspaceMessagingRoutes);
 app.use("/api/workspaces", workspaceTaskRoutes);
+app.use("/api/workspaces", taskReminderRoutes);
 app.use("/api/workspaces", searchRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/conversations", conversationRoutes);
@@ -72,6 +75,7 @@ async function startServer() {
   initFirebase();
   await seedDemoTeam();
   startReminderScheduler();
+  startTaskReminderTicker();
 
   server.listen(PORT, () => {
     console.log(`[ActionFlow Backend] Server running on http://localhost:${PORT}`);

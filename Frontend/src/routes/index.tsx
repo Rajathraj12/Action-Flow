@@ -54,6 +54,7 @@ import {
   leaveConversationRoom,
   type SocketConnectionStatus,
 } from "@/lib/socket";
+import { ReminderCountdown } from "@/components/chat/ReminderCountdown";
 import { NewConversationModal } from "@/components/chat/NewConversationModal";
 import { MessageInfoModal } from "@/components/chat/MessageInfoModal";
 import { DeleteMessageModal } from "@/components/chat/DeleteMessageModal";
@@ -497,6 +498,7 @@ function ChatApp() {
               deliveredAt: newMsg.deliveredAt,
               readAt: newMsg.readAt,
               aiTaskDetection: newMsg.aiTaskDetection,
+              reminder: newMsg.reminder,
               sender: {
                 id: newMsg.senderId,
                 displayName: newMsg.senderName,
@@ -1745,7 +1747,7 @@ function ChatApp() {
                     const isDeleted = !!m.isDeletedForEveryone;
                     const isMenuOpen = activeMenuMessageId === m.id;
                     const isTaskCandidate = Boolean(
-                      !isDeleted && (
+                      !isDeleted && !m.reminder && (
                         m.aiTaskDetection?.isTaskCandidate ||
                         /\b(please|can you|could you|schedule|meeting|call|fix|update|prepare|send|review|deploy|by tomorrow|by monday|by friday|urgent|asap|verify|check|test|implement|create|finish)\b/i.test(m.text)
                       )
@@ -1949,6 +1951,11 @@ function ChatApp() {
                               {m.text}
                             </p>
                           )}
+                          {!isDeleted &&
+                            m.reminder?.dueDate &&
+                            m.reminder.kind !== "COMPLETED" && (
+                              <ReminderCountdown dueDate={m.reminder.dueDate} />
+                            )}
 
                           {/* Footer: timestamp, edited badge, WhatsApp checkmarks */}
                           <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-muted-foreground select-none">
@@ -2011,6 +2018,12 @@ function ChatApp() {
                 </div>
               )}
 
+              {active?.isSystem ? (
+                <p className="mx-auto max-w-3xl py-2 text-center text-xs text-muted-foreground">
+                  Automated chat — you'll get task assignments and deadline reminders here. Add or change
+                  reminders from a task's details.
+                </p>
+              ) : (
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -2114,6 +2127,7 @@ function ChatApp() {
                   )}
                 </button>
               </form>
+              )}
 
               <div className="mx-auto max-w-3xl mt-1.5 flex justify-center items-center text-[10px] text-muted-foreground/75 px-3">
                 <span>

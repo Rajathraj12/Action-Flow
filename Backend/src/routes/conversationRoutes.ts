@@ -1,3 +1,4 @@
+import { ensureReminderChatsForUser } from "../services/taskReminderService.js";
 import { Router, Response } from "express";
 import mongoose from "mongoose";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth.js";
@@ -13,6 +14,11 @@ const router = Router();
 router.get("/", requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const currentUserId = req.user?._id;
+
+    // Every user gets a default "Task Reminders" system chat per workspace (idempotent; never blocks the list)
+    await ensureReminderChatsForUser(currentUserId!).catch((err) =>
+      console.error("[ConversationRoutes] Failed to ensure Task Reminders chat:", err)
+    );
 
     // Find all memberships for current user
     const memberships = await ConversationMembership.find({ userId: currentUserId }).lean();
@@ -63,7 +69,9 @@ router.get("/", requireAuth, async (req: AuthenticatedRequest, res: Response): P
         id: conv._id.toString(),
         type: "DIRECT" as const,
         name: otherUser ? otherUser.displayName : "Unknown Contact",
-        role: otherUser ? otherUser.role : "Team Member",
+        role: (conv as any).systemType ? "System" : otherUser ? otherUser.role : "Team Member",
+        isSystem: !!(conv as any).systemType,
+        systemType: (conv as any).systemType || undefined,
         initials: otherUser ? otherUser.initials : "U",
         online: otherUser ? !!otherUser.online : false,
         unread: membership?.unreadCount || 0,
@@ -407,7 +415,7 @@ router.get("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res: 
         m.text
       );
 
-      if ((!aiDetection || !aiDetection.isTaskCandidate) && !m.isDeletedForEveryone && isTaskLike) {
+      if ((!aiDetection || !aiDetection.isTaskCandidate) && !m.isDeletedForEveryone && !(m as any).reminder && isTaskLike) {
         aiDetection = {
           isTaskCandidate: true,
           category: "looks_like_task",
@@ -433,6 +441,7 @@ router.get("/:id/messages", requireAuth, async (req: AuthenticatedRequest, res: 
         deliveredAt: m.deliveredAt,
         readAt: readAt,
         aiTaskDetection: aiDetection,
+        reminder: (m as any).reminder || undefined,
         sender: {
           id: m.sender._id.toString(),
           displayName: m.sender.displayName,

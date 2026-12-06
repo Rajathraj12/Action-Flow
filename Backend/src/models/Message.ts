@@ -14,6 +14,13 @@ export interface IMessageAiTask {
   }>;
 }
 
+export interface IMessageReminder {
+  kind: "ASSIGNED" | "REMINDER" | "DEADLINE" | "UPDATED" | "COMPLETED";
+  taskId: string;
+  /** ISO deadline; clients use it to render a live countdown. */
+  dueDate?: string | null;
+}
+
 export interface IMessage extends Document {
   conversationId: Types.ObjectId;
   workspaceId?: Types.ObjectId;
@@ -30,6 +37,7 @@ export interface IMessage extends Document {
   readAt?: Date;
   deletedAt?: Date;
   aiTaskDetection?: IMessageAiTask;
+  reminder?: IMessageReminder;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -96,6 +104,17 @@ const MessageSchema = new Schema<IMessage>(
     },
     deletedAt: {
       type: Date,
+    },
+    reminder: {
+      type: new Schema(
+        {
+          kind: { type: String, enum: ["ASSIGNED", "REMINDER", "DEADLINE", "UPDATED", "COMPLETED"] },
+          taskId: String,
+          dueDate: String,
+        },
+        { _id: false }
+      ),
+      default: undefined,
     },
     aiTaskDetection: {
       isTaskCandidate: { type: Boolean, default: false },

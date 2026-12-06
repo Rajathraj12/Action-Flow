@@ -111,4 +111,24 @@ TaskSchema.index({ workspaceId: 1, createdBy: 1 });
 TaskSchema.index({ workspaceId: 1, dueDate: 1 });
 TaskSchema.index({ workspaceId: 1, createdAt: -1 });
 
+// Deadline reminders: after any save that creates a task, changes its assignee/deadline or completes it,
+// post to the assignee's "Task Reminders" chat and sync their reminders. The service is imported lazily
+// to avoid a circular import (the service imports this model).
+TaskSchema.pre("save", function () {
+  this.$locals.reminderFlags = {
+    wasNew: this.isNew,
+    assigneeChanged: this.isModified("assigneeId"),
+    dueChanged: this.isModified("dueDate"),
+    statusChanged: this.isModified("status"),
+  };
+});
+
+TaskSchema.post("save", function (doc) {
+  const flags = (doc as any).$locals?.reminderFlags;
+  if (!flags || !(flags.wasNew || flags.assigneeChanged || flags.dueChanged || flags.statusChanged)) return;
+  import("../services/taskReminderService.js")
+    .then((m) => m.handleTaskSaved(doc, flags))
+    .catch((err) => console.error("[Task] Reminder hook failed:", err));
+});
+
 export const Task = mongoose.model<ITask>("Task", TaskSchema);

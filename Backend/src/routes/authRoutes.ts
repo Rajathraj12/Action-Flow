@@ -1,6 +1,7 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth.js";
 import { User } from "../models/User.js";
+import { REMINDER_BOT_EXCLUDE_FILTER } from "../services/taskReminderService.js";
 
 const router = Router();
 
@@ -15,7 +16,7 @@ router.get("/me", requireAuth, async (req: AuthenticatedRequest, res: Response):
 router.get("/users", requireAuth, async (req: AuthenticatedRequest, res: Response): Promise<void> => {
   try {
     const currentUserId = req.user?._id;
-    const users = await User.find({ _id: { $ne: currentUserId } })
+    const users = await User.find({ _id: { $ne: currentUserId }, ...REMINDER_BOT_EXCLUDE_FILTER })
       .select("displayName email initials role online lastSeen")
       .sort({ displayName: 1 })
       .limit(50);

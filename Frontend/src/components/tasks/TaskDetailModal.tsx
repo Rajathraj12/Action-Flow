@@ -4,6 +4,7 @@ import { Input } from "../ui/input";
 import { Button } from "../ui/button";
 import { useAuth } from "../../context/AuthContext";
 import { useWorkspace } from "../../context/WorkspaceContext";
+import { TaskRemindersSection } from "./TaskRemindersSection";
 import {
   api,
   type BackendTask,
@@ -212,7 +213,7 @@ export function TaskDetailModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg bg-card/95 border-border/80 shadow-2xl backdrop-blur-xl">
+      <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto bg-card/95 border-border/80 shadow-2xl backdrop-blur-xl">
         <DialogHeader>
           <div className="flex items-center justify-between pr-4">
             <DialogTitle className="flex items-center gap-2.5 text-lg font-bold font-display">
@@ -503,6 +504,15 @@ export function TaskDetailModal({
                   </div>
                 )}
               </div>
+
+              {/* Personal deadline reminders (assignee only, open tasks) */}
+              {currentTask.assignee?.id === effectiveUserId && currentTask.status !== "DONE" && (
+                <TaskRemindersSection
+                  workspaceId={workspaceId ?? ""}
+                  taskId={currentTask.id}
+                  dueDate={currentTask.dueDate ?? null}
+                />
+              )}
             </div>
           )}
         </div>

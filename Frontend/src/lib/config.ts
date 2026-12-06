@@ -1,6 +1,32 @@
 const ENV_BACKEND = import.meta.env.VITE_BACKEND_URL;
 const PRODUCTION_FALLBACK_BACKEND = "https://action-flow-802k.onrender.com";
 
+const LOCAL_BACKEND = "http://localhost:5000";
+const LOCAL_PROBE_TTL_MS = 15_000;
+let localProbe: { up: boolean; at: number } | null = null;
+
+/**
+ * True when a local ActionFlow backend answers on localhost:5000. Result is cached briefly so a backend
+ * started (or stopped) after the page loads is picked up on a later call. A refused connection fails
+ * instantly; the timeout only bounds a hung port. Synchronous so getBackendUrl() stays synchronous.
+ */
+function isLocalBackendUp(): boolean {
+  const now = Date.now();
+  if (localProbe && now - localProbe.at < LOCAL_PROBE_TTL_MS) return localProbe.up;
+  let up = false;
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", `${LOCAL_BACKEND}/api/health`, false);
+    xhr.timeout = 800; // note: browsers ignore xhr.timeout for sync XHR; refused connections still fail fast
+    xhr.send();
+    up = xhr.status === 200 && xhr.responseText.includes("ActionFlow Backend");
+  } catch {
+    up = false;
+  }
+  localProbe = { up, at: now };
+  return up;
+}
+
 export function getBackendUrl(): string {
   if (typeof window !== "undefined") {
     const urlParams = new URLSearchParams(window.location.search);
@@ -35,6 +61,11 @@ export function getBackendUrl(): string {
     const isLocalIp =
       /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(hostname) ||
       hostname.endsWith(".local");
+
+    // Dev on localhost: use the local backend if it is running, otherwise fall through to Render
+    if (isLocalhost && isLocalBackendUp()) {
+      return LOCAL_BACKEND;
+    }
 
     // Local Wi-Fi device access to developer machine (only if ENV_BACKEND is explicitly set to localhost)
     if (isLocalIp && !isLocalhost) {
