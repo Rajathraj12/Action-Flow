@@ -5,6 +5,7 @@ import { ConversationMembership } from "../models/ConversationMembership.js";
 import { Message, IMessageReminder } from "../models/Message.js";
 import { Task, ITask } from "../models/Task.js";
 import { TaskReminder } from "../models/TaskReminder.js";
+import { Workspace } from "../models/Workspace.js";
 import { WorkspaceMember } from "../models/WorkspaceMember.js";
 import { getIO, isUserInRoom } from "../socket/socketHandler.js";
 import { createNotification } from "./notificationService.js";
@@ -569,8 +570,13 @@ export function stopTaskReminderTicker() {
 
 /** Ensures the reminder chat exists for every active workspace of a user (used on login/list). */
 export async function ensureReminderChatsForUser(userId: string | Types.ObjectId) {
-  const memberships = await WorkspaceMember.find({ userId, status: "ACTIVE" }).select("workspaceId");
-  for (const m of memberships) {
-    await ensureReminderConversation(userId, m.workspaceId);
-  }
+  // The legacy (workspace-less) chat list spans every workspace, so a single Task Reminders chat is enough
+  // there: prefer the Soul Business Solutions workspace, else the user's first active one.
+  const memberships = await WorkspaceMember.find({ userId, status: "ACTIVE" })
+    .sort({ joinedAt: 1 })
+    .select("workspaceId");
+  if (memberships.length === 0) return;
+  const ids = memberships.map((m) => m.workspaceId);
+  const sbs = await Workspace.findOne({ _id: { $in: ids }, name: /^Soul Business Solutions$/i }).select("_id");
+  await ensureReminderConversation(userId, sbs ? sbs._id : ids[0]);
 }

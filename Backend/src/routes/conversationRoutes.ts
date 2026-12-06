@@ -33,7 +33,16 @@ router.get("/", requireAuth, async (req: AuthenticatedRequest, res: Response): P
     // Map memberships into clean frontend-ready conversations
     const membershipMap = new Map(memberships.map((m) => [m.conversationId.toString(), m]));
 
-    const formatted = conversations.map((conv) => {
+    // Task Reminders chats exist per workspace; this workspace-less list shows only the most recent one
+    let reminderShown = false;
+    const visibleConversations = conversations.filter((conv) => {
+      if (!(conv as any).systemType) return true;
+      if (reminderShown) return false;
+      reminderShown = true;
+      return true;
+    });
+
+    const formatted = visibleConversations.map((conv) => {
       const membership = membershipMap.get(conv._id.toString());
       const isGroup = conv.type === "GROUP" || (conv as any).type === "group" || (conv.participants && conv.participants.length > 2) || !!conv.name;
 
