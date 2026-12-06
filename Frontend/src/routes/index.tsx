@@ -173,6 +173,8 @@ function ChatApp() {
   const [activeId, setActiveId] = useState<string | null>(search?.conversationId || null);
   const [messages, setMessages] = useState<BackendMessage[]>([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
+  // Skeletons only for the first load / workspace switch; background refreshes (socket events) stay silent
+  const conversationsLoadedRef = useRef(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [query, setQuery] = useState("");
@@ -331,7 +333,7 @@ function ChatApp() {
       return;
     }
     try {
-      setLoadingConversations(true);
+      if (!conversationsLoadedRef.current) setLoadingConversations(true);
       setNetworkError(null);
       let convs: BackendConversation[] = [];
       if (activeWorkspace?.id) {
@@ -370,6 +372,7 @@ function ChatApp() {
       }
 
       setConversations(dedupedConvs);
+      conversationsLoadedRef.current = true;
 
       if (dedupedConvs.length > 0) {
         const savedActiveId = typeof window !== "undefined" && activeWorkspace?.id
@@ -406,6 +409,7 @@ function ChatApp() {
     }
 
     if (token) {
+      conversationsLoadedRef.current = false;
       loadConversations(search?.conversationId);
     } else {
       setLoadingConversations(false);
