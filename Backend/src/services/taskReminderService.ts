@@ -176,6 +176,9 @@ export async function ensureReminderConversation(
         "👋 Welcome to Task Reminders!\n" +
         "I'll message you here when a task is assigned to you and as your deadlines approach, " +
         "with a live countdown of the time left. You can add your own reminders on any task.",
+      // Created while the client is already fetching its list: broadcasting would only make every
+      // open page reload its conversation list once per workspace.
+      silent: true,
     });
   }
 
@@ -187,6 +190,8 @@ interface PostParams {
   workspaceId: string | Types.ObjectId;
   text: string;
   reminder?: IMessageReminder;
+  /** Persist only; skip socket broadcasts. */
+  silent?: boolean;
 }
 
 /** Posts a message from the Task Reminders bot into the user's reminder chat (real-time + persisted). */
@@ -268,7 +273,7 @@ export async function postReminderMessage(params: PostParams) {
   };
 
   try {
-    const io = getIO();
+    const io = params.silent ? null : getIO();
     if (io) {
       const update = {
         conversationId: conv._id.toString(),
